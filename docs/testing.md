@@ -1,0 +1,114 @@
+# AgentScope 测试策略与覆盖范围清单（Testing Strategy & Coverage Inventory）
+
+> **文档定位**：本文档记录 AgentScope 的测试分层、已验证的覆盖范围、运行环境与门控条件、工程保证边界以及当前 CI 策略。设计草案见 [设计草案.md](./design/设计草案.md)，已实现类型参考见 [core-types.md](./design/core-types.md)。
+
+---
+
+## 1. 测试层次（Test Layers）
+
+| 层次 | 测试对象 | 主要目的 | CI 执行方式 |
+| --- | --- | --- | --- |
+| **Unit Tests** | `agentscope`、`internal/demoagent`、`provider/deepseek`、`recording`、`replay`、`cmd/demo`、`internal/storage/mysql`（迁移校验） | 验证领域校验、Agent 循环、协议映射、录制状态机、匹配器、游标与配置解析等局部逻辑与边界条件 | **默认进入 CI**（`unit` job 执行 `go test -count=1 ./...`） |
+| **Replay Tests** | `replay/`（`Session`、`Matcher`、`ReplayModel`、`ReplayToolExecutor`、`ReplayRun`、`Tripwire`） | 验证严格离线重放、请求语义匹配、历史错误恢复、首个偏离保留及真实入口阻断 | **默认进入 CI**（随 `go test -count=1 ./...` 执行，内部使用 `InMemoryRecorder` 或 `httptest.NewTLSServer`） |
+| **Integration Tests** | `internal/storage/mysql`、`test/integration`（MySQL + `httptest` + `recording` + `replay`） | 验证真实 MySQL 8.0 迁移、持久化读写、跨连接池断网重放、偏离矩阵、Tripwire 绕过拦截及损坏录制拒绝 | **需设置 `AGENTSCOPE_MYSQL_TEST_DSN`**；CI 中由 `mysql-integration` job 挂载 `mysql:8.0` 服务执行 |
+| **E2E Tests（Live）** | `test/integration/live_test.go`（`TestLiveDeepSeekRecordReplay`） | 验证真实 DeepSeek API 录制（含两个只读工具调用）后通过 MySQL 离线重放的完整链路 | **不默认进入 CI**；需显式设置 `AGENTSCOPE_LIVE_E2E=1`、`DEEPSEEK_API_KEY` 与 `AGENTSCOPE_MYSQL_TEST_DSN` |
+
+---
+
+## 2. 测试覆盖范围（Coverage Scope）
+
+| 模块 | 已验证的行为 |
+| --- | --- |
+| **Core Domain (`agentscope/`)** | 消息/角色/工具调用结构、`ModelRequest`/`ModelResponse`、工具注册去重与排序副本、未知工具 `ErrToolNotFound` 与执行分发 |
+| **Agent Loop (`internal/demoagent/`)** | 工具调用循环、最终回答、整体超时、Context 取消、`MaxModelCall` 上限防越界、单轮多工具拒绝、非助手角色与非法工具 JSON 异常处理 |
+| **DeepSeek Provider (`provider/deepseek/`)** | 请求/响应 DTO 转换、关闭 Thinking 与非流式约束、参数未设置与显式零值区分、`8 MiB` 响应体上限、非 2xx 与 HTTP 200 `error` 解析、`APIError` 语义与 API Key 脱敏 |
+| **Recording (`recording/`)** | `RunStatus` 与 `RecordingStatus` 双状态转换、调用 `Started`/`Finished` 顺序与 `CallID` 配对、fail-closed 写入失败隔离、错误分类（`RecordError`）与 `errors.Join` 保留 |
+| **Replay (`replay/`)** | 快照加载与完整性校验、深拷贝隔离、游标探测/推进与耗尽检查、JSON 语义比较（`UseNumber` 精度与脱敏摘要）、`ReplayModel`/`ReplayToolExecutor`、工具乱序识别、历史调用错误（含 `Canceled`/`DeadlineExceeded`）恢复、`ReplayRun` 首错保留与结果核验 |
+| **Tripwire (`replay/tripwire.go`)** | 拦截 `deepseek.Client` HTTP 传输层（关闭而不读取 `req.Body`）、拦截 `TripwireToolExecutor`、端到端验证重放与绕过场景下真实 HTTP 与工具调用计数均为 `0` |
+| **MySQL Recorder (`internal/storage/mysql/`)** | 版本化迁移（幂等与 `MigrateDown` 回滚）、独立连接池 `Snapshot` 读取、事务边界、`FinishRun` 原子最终化、网络错误重试与提交确认（`verifyEvent`）、唯一键冲突（`ErrEventConflict`/`ErrSequenceConflict`）与 `ErrUnconfirmed` |
+| **Integration & Demo (`test/integration/`, `cmd/demo/`)** | 真实 MySQL 跨连接池 Record → 断网 Replay（含完整失败 Run 重放与两个只读工具）、输入/配置/模型/消息/参数/工具定义/工具名/工具参数偏离与 Tripwire 绕过、未完成/损坏录制拒绝、`.env` 与环境变量优先级及脱敏配置校验 |
+
+---
+
+## 3. 测试环境与运行方式
+
+### 常用命令
+
+```bash
+# 1. 全量测试（未配置 MySQL/Live 环境变量时，对应集成测试自动 Skip）
+go test -count=1 ./...
+
+# 2. 指定包单元测试
+go test -count=1 ./agentscope/... ./internal/demoagent/... ./provider/... ./recording/... ./replay/...
+
+# 3. 编译检查
+go build ./...
+
+# 4. 格式与静态检查（建议本地提交前执行）
+gofmt -l .
+go vet ./...
+```
+
+### 环境变量与数据库准备
+
+| 环境变量 | 用途 | 缺失时的行为 |
+| --- | --- | --- |
+| `AGENTSCOPE_MYSQL_TEST_DSN` | 指向用于测试的 MySQL 8.0 数据库（如 `agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration`） | `internal/storage/mysql` 与 `test/integration` 中依赖真实数据库的测试自动 `t.Skip` |
+| `AGENTSCOPE_LIVE_E2E` | 设为 `1` 时启用 `TestLiveDeepSeekRecordReplay` | 自动 `t.Skip` |
+| `DEEPSEEK_API_KEY` | 真实 DeepSeek API E2E 凭证（仅 `AGENTSCOPE_LIVE_E2E=1` 时必需） | 若开启 `AGENTSCOPE_LIVE_E2E=1` 但缺失则直接失败 |
+| `DEEPSEEK_MODEL` / `DEEPSEEK_BASE_URL` | 可选，分别覆盖默认模型 `deepseek-flash` 与默认端点 | 使用默认值 |
+
+本地启动测试 MySQL 8.0 容器示例（与 CI 保持一致）：
+
+```bash
+docker run --rm -d --name agentscope-mysql-test \
+  -e MYSQL_ROOT_PASSWORD=local-test-root \
+  -e MYSQL_DATABASE=agentscope_integration \
+  -e MYSQL_USER=agentscope_test \
+  -e MYSQL_PASSWORD=local-test-password \
+  -p 3306:3306 \
+  mysql:8.0
+```
+
+运行真实 MySQL 集成测试：
+
+```bash
+export AGENTSCOPE_MYSQL_TEST_DSN="agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration"
+go test -v -count=1 ./internal/storage/mysql ./test/integration
+```
+
+---
+
+## 4. 测试保证与非保证（Guarantees & Limitations）
+
+### 已经验证的工程保证
+
+- **游标原子保护**：Replay 阶段只要发生请求或参数不匹配，Event Cursor 不会推进，且 `ReplayRun` 会保留首个偏离错误不被后续结束校验覆盖。
+- **零真实依赖调用**：在严格离线 Replay（含偏离失败与 Tripwire 绕过）测试中，真实模型 HTTP 请求次数与真实工具执行次数均为 `0`。
+- **持久化事务一致性**：`FinishRun` 在单个事务中原子提交 `runs` 最终状态与 `run_finished` 事件；未完成或损坏的录制在读取和 `NewSession` 阶段均被拒绝重放。
+- **异常写入与冲突可测**：MySQL 集成测试覆盖提交确认丢失（`verifyEvent` 核实）、`event_id` 幂等/内容冲突与 `sequence` 冲突。
+- **凭证与载荷安全**：Matcher 诊断摘要、Tripwire 阻断及 DeepSeek 错误解析均验证不泄露 API Key、JSON 键名或原始载荷。
+
+### 尚未验证或明确的边界限制
+
+- **并发性能与长稳压测**：尚未验证大规模并发 Recording 下的 MySQL 行锁竞争、吞吐量及长时间运行的内存/连接池资源占用。
+- **并行工具调用与流式重放**：M1 明确不支持单轮多工具并行调用及流式 Token 级重放。
+- **非接入边界输入**：Agent 自行访问系统时间、随机数、本地文件或未通过 `Model`/`ToolExecutor` 边界注入的外部依赖，不在 Tripwire 拦截与 Replay 一致性保证范围内。
+- **多 Provider 与历史版本兼容**：当前仅针对 DeepSeek 非流式 Chat Completions 契约与 M1 Schema 验证，尚未验证其他模型提供商及跨版本历史数据的向后兼容迁移。
+
+---
+
+## 5. CI 测试策略
+
+当前 GitHub Actions 工作流（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）在 `push` 与 `pull_request` 时触发以下两个并行 Job：
+
+1. **`unit` Job**
+   - 运行环境：`ubuntu-latest`，使用 `go.mod` 指定的 Go 版本。
+   - 执行命令：`go vet ./...` 与 `go test -count=1 ./...`（覆盖全部单元测试与 Replay 测试；需外部环境变量的集成/Live 测试自动跳过）。
+2. **`mysql-integration` Job**
+   - 服务容器：`mysql:8.0`（端口 `3306`，库 `agentscope_integration`，配健康检查）。
+   - 环境变量：`AGENTSCOPE_MYSQL_TEST_DSN=agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration`。
+   - 执行命令：先执行 `go test -v -count=1 ./internal/storage/mysql`（验证版本化迁移、`MigrateDown` 回滚与 MySQL Recorder 持久化，并在清理后恢复空库），再执行 `go test -v -count=1 ./test/integration -run '^TestMySQLRecordReplay$'`，校验两项均输出 `PASS`。
+
+> [!NOTE]
+> `gofmt`、`go build ./...` 及容器镜像构建目前作为本地验证步骤执行，尚未写入 `.github/workflows/ci.yml`。

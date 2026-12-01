@@ -1,0 +1,47 @@
+name: Go tests
+
+on: [push, pull_request]
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+
+  mysql-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: local-test-root
+          MYSQL_DATABASE: agentscope_integration
+          MYSQL_USER: agentscope_test
+          MYSQL_PASSWORD: local-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysql --protocol=TCP -h 127.0.0.1 -u agentscope_test -plocal-test-password agentscope_integration -e 'SELECT 1'"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify MySQL recorder and integration suite
+        shell: bash
+        env:
+          AGENTSCOPE_MYSQL_TEST_DSN: agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration
+        run: |
+          test -n "$AGENTSCOPE_MYSQL_TEST_DSN"
+          go test -v -count=1 ./internal/storage/mysql | tee mysql-test.log
+          grep -q '^--- PASS: TestMySQLRecorder ' mysql-test.log
+          go test -v -count=1 ./test/integration -run '^TestMySQLRecordReplay$' | tee replay-test.log
+          grep -q '^--- PASS: TestMySQLRecordReplay ' replay-test.log
