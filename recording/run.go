@@ -3,6 +3,7 @@ package recording
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/resonaaaaa/AgentScope/agentscope"
@@ -39,6 +40,16 @@ type Run struct {
 	StartedAt       time.Time           `json:"started_at"`
 	FinishedAt      *time.Time          `json:"finished_at,omitempty"`
 	LastSequence    uint64              `json:"last_sequence"` // The sequence number of the last recorded event, used for ordering and validation.
+}
+
+// Clone returns an independent copy of the run and its payloads.
+func (r Run) Clone() Run {
+	r.Config = slices.Clone(r.Config)
+	r.Output = cloneMessagePointer(r.Output)
+	r.Error = clonePointer(r.Error)
+	r.RecordingError = clonePointer(r.RecordingError)
+	r.FinishedAt = clonePointer(r.FinishedAt)
+	return r
 }
 
 // FinalizeRun prepares the final Run and event for a Recorder to commit together.

@@ -43,5 +43,8 @@ jobs:
           test -n "$AGENTSCOPE_MYSQL_TEST_DSN"
           go test -v -count=1 ./internal/storage/mysql | tee mysql-test.log
           grep -q '^--- PASS: TestMySQLRecorder ' mysql-test.log
-          go test -v -count=1 ./test/integration -run '^TestMySQLRecordReplay$' | tee replay-test.log
+          go test -v -count=1 ./test/integration -run '^TestMySQL(RecordReplay|ListRuns)$' | tee replay-test.log
           grep -q '^--- PASS: TestMySQLRecordReplay ' replay-test.log
+          grep -q '^--- PASS: TestMySQLListRuns ' replay-test.log
+          go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$' | tee cli-test.log
+          grep -q '^--- PASS: TestMySQLCLI ' cli-test.log

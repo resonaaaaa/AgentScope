@@ -142,7 +142,8 @@ func testUnusableRecordings(t *testing.T, ctx context.Context, db *sql.DB, store
 					t.Fatalf("expected incomplete recording, got %v", err)
 				}
 			}
-			saved, _, err := store.Snapshot(ctx, run.ID)
+			savedSnapshot, err := store.Snapshot(ctx, run.ID)
+			saved := savedSnapshot.Run
 			if err != nil || saved.RecordingStatus != status {
 				t.Fatalf("expected recording status %s, got %s: %v", status, saved.RecordingStatus, err)
 			}

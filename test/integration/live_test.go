@@ -48,7 +48,9 @@ func TestLiveDeepSeekRecordReplay(t *testing.T) {
 		assertNoSecret(t, apiKey, err.Error())
 		t.Fatalf("live recording failed (%T)", err)
 	}
-	saved, events, err := writer.Snapshot(ctx, run.ID)
+	savedSnapshot, err := writer.Snapshot(ctx, run.ID)
+	saved := savedSnapshot.Run
+	events := savedSnapshot.Events
 	if err != nil {
 		t.Fatal(err)
 	}

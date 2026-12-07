@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -158,43 +159,50 @@ func (r *InMemoryRecorder) FinishRun(ctx context.Context, runID string, output *
 }
 
 // Snapshot returns independent copies of a Run and its ordered events.
-func (r *InMemoryRecorder) Snapshot(ctx context.Context, runID string) (Run, []ExecutionEvent, error) {
+func (r *InMemoryRecorder) Snapshot(ctx context.Context, runID string) (Snapshot, error) {
 	if r == nil {
-		return Run{}, nil, errors.New("recorder is nil")
+		return Snapshot{}, errors.New("recorder is nil")
 	}
 	if ctx == nil {
-		return Run{}, nil, errors.New("snapshot context is nil")
+		return Snapshot{}, errors.New("snapshot context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return Run{}, nil, err
+		return Snapshot{}, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return Run{}, nil, err
+		return Snapshot{}, err
 	}
 	entry, ok := r.runs[runID]
 	if !ok {
-		return Run{}, nil, fmt.Errorf("run %q not found", runID)
+		return Snapshot{}, fmt.Errorf("%w: %q", ErrRunNotFound, runID)
 	}
 	run, err := cloneRun(entry.run)
 	if err != nil {
-		return Run{}, nil, err
+		return Snapshot{}, err
 	}
 	events := make([]ExecutionEvent, len(entry.events))
 	for i, event := range entry.events {
 		if err := ctx.Err(); err != nil {
-			return Run{}, nil, err
+			return Snapshot{}, err
 		}
 		events[i], err = cloneEvent(event)
 		if err != nil {
-			return Run{}, nil, err
+			return Snapshot{}, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return Run{}, nil, err
+		return Snapshot{}, err
 	}
-	return run, events, nil
+	snapshot := Snapshot{Run: run, Events: events}
+	if run.LastSequence != uint64(len(events)) {
+		return Snapshot{}, ErrInvalidRecording
+	}
+	if err := snapshot.Validate(); err != nil {
+		return Snapshot{}, err
+	}
+	return snapshot, nil
 }
 
 // cloneRun creates a deep copy of a Run using JSON serialization. It returns the copied Run and any error encountered during the process.
@@ -203,6 +211,7 @@ func cloneRun(run Run) (Run, error) {
 	data, err := json.Marshal(run)
 	if err == nil {
 		err = json.Unmarshal(data, &copy)
+		copy.Config = slices.Clone(run.Config)
 	}
 	return copy, err
 }

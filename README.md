@@ -177,7 +177,8 @@ Linux / macOS (Bash)：
 ```bash
 export AGENTSCOPE_MYSQL_TEST_DSN="agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration"
 go test -v -count=1 ./internal/storage/mysql
-go test -v -count=1 ./test/integration -run '^TestMySQLRecordReplay$'
+go test -v -count=1 ./test/integration -run '^TestMySQL(RecordReplay|ListRuns)$'
+go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$'
 ```
 
 Windows (PowerShell)：
@@ -185,7 +186,8 @@ Windows (PowerShell)：
 ```powershell
 $env:AGENTSCOPE_MYSQL_TEST_DSN = "agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration"
 go test -v -count=1 ./internal/storage/mysql
-go test -v -count=1 ./test/integration -run '^TestMySQLRecordReplay$'
+go test -v -count=1 ./test/integration -run '^TestMySQL(RecordReplay|ListRuns)$'
+go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$'
 ```
 
 ### 门控真实 DeepSeek E2E 测试（按需手动执行）
@@ -455,6 +457,29 @@ DEEPSEEK_MODEL=deepseek-chat go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d
 ```
 
 ---
+
+## 9. Run Query, Inspect, and Export
+
+Set `AGENTSCOPE_MYSQL_DSN` to the recording database for commands that read MySQL. The Demo's Record mode applies the migrations, including the Run listing index.
+
+```bash
+go run ./cmd/agentscope runs --agent-type demo-agent --status succeeded --limit 20 --json
+go run ./cmd/agentscope runs --agent-type demo-agent --status succeeded --limit 20 --cursor <next_cursor>
+go run ./cmd/agentscope inspect run <run-id> --json
+go run ./cmd/agentscope export run <run-id> --format replay
+go run ./cmd/agentscope export run <run-id> --format diagnostic --max-text-bytes 1024
+go run ./cmd/agentscope inspect snapshot testdata/snapshot-v1.json
+```
+
+`runs` sorts by start time and ID. Use the same filters on subsequent pages. `--from` and `--to` accept RFC3339 timestamps and form an inclusive lower and exclusive upper bound. A cursor marks a position across queries. The data can change between pages.
+
+Snapshot inspection works offline with only a file path. Inspect shows run and recording status separately, retains unfinished calls, and reports how many model calls omitted token usage. Snapshot loading and export accept files up to 16 MiB, including the JSON envelope and whitespace. Exit codes are `0` for success, `2` for invalid arguments or configuration, and `3` for file or storage failures.
+
+Replay Snapshot files preserve business data. Keep them private and protect copies exported with `--out`. Default exports go to the Git-ignored `.agentscope/snapshots/` directory. Export uses a temporary file in the destination directory and commits it after successful encoding. The SHA-256 digest detects accidental modifications. File authenticity requires a separate trust mechanism.
+
+Diagnostic exports and Inspect output protect recognizable credentials and truncate display text to 4096 bytes per field by default. Use `--policy PATH` for additional redaction and `--truncate-policy PATH` for additional text selection. Both accept a JSON object such as `{"rules":[{"target":"tool.output","path":"$.customer.email"}]}`. Choose policies appropriate to the business data before sharing. `replay.OpenFileSession` accepts Replay Snapshot files and checks their readiness for strict replay.
+
+The P1 CLI provides `runs`, `inspect` and `export`. Diff, Evaluator and Regression Suite are later M2 stages.
 
 ## License
 

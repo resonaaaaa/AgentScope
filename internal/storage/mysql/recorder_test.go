@@ -64,6 +64,11 @@ func TestMySQLRecorder(t *testing.T) {
 	if err := MigrateDown(ctx, dsn, 1); err != nil {
 		t.Fatalf("MigrateDown failed: %v", err)
 	}
+	var indexes int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.statistics
+		WHERE table_schema=DATABASE() AND table_name='runs' AND index_name='idx_runs_started_at_id'`).Scan(&indexes); err != nil || indexes != 0 {
+		t.Fatalf("query index still exists after down migration: %d, %v", indexes, err)
+	}
 	if err := MigrateUp(ctx, dsn); err != nil {
 		t.Fatalf("re-apply MigrateUp after down failed: %v", err)
 	}
@@ -101,7 +106,9 @@ func TestMySQLRecorder(t *testing.T) {
 		fresh := sql.OpenDB(connector)
 		defer fresh.Close()
 		reader, _ := NewRecorder(fresh)
-		run, events, err := reader.Snapshot(ctx, "persisted")
+		runSnapshot, err := reader.Snapshot(ctx, "persisted")
+		run := runSnapshot.Run
+		events := runSnapshot.Events
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +129,9 @@ func TestMySQLRecorder(t *testing.T) {
 		if !errors.As(err, &writeErr) || writeErr.Stage != "incomplete" {
 			t.Fatalf("expected incomplete write error, got %v", err)
 		}
-		run, events, snapErr := r.Snapshot(ctx, "persisted-incomplete")
+		runSnapshot, snapErr := r.Snapshot(ctx, "persisted-incomplete")
+		run := runSnapshot.Run
+		events := runSnapshot.Events
 		if snapErr != nil || run.RecordingStatus != recording.RecordingFailed || run.Status != recording.RunSucceeded || len(events) != 3 {
 			t.Fatalf("unexpected incomplete snapshot: %+v, %d events, %v", run, len(events), snapErr)
 		}
@@ -151,7 +160,9 @@ func TestMySQLRecorder(t *testing.T) {
 		if err := r.FinishRun(ctx, "conflict", nil, &recording.WriteError{Stage: "tool_call_finished"}); err == nil {
 			t.Fatal("finalized an incomplete recording without an error")
 		}
-		run, events, err := r.Snapshot(ctx, "conflict")
+		runSnapshot, err := r.Snapshot(ctx, "conflict")
+		run := runSnapshot.Run
+		events := runSnapshot.Events
 		if err != nil || run.RecordingStatus != recording.RecordingFailed || run.Status != recording.RunFailed || len(events) != 3 {
 			t.Fatalf("unexpected incomplete recording: %+v, %d events, %v", run, len(events), err)
 		}
@@ -163,7 +174,9 @@ func TestMySQLRecorder(t *testing.T) {
 		if err := r.FinishRun(ctx, "rollback", &agentscope.Message{Role: agentscope.RoleAssistant, Content: "done"}, nil); err == nil {
 			t.Fatal("failed insert returned success")
 		}
-		run, events, err := r.Snapshot(ctx, "rollback")
+		runSnapshot, err := r.Snapshot(ctx, "rollback")
+		run := runSnapshot.Run
+		events := runSnapshot.Events
 		if err != nil || run.Status != recording.RunRunning || run.RecordingStatus != recording.RecordingPending || run.FinishedAt != nil || len(events) != 1 {
 			t.Fatalf("finish did not roll back: %+v, %d events, %v", run, len(events), err)
 		}

@@ -74,8 +74,21 @@ docker run --rm -d --name agentscope-mysql-test \
 
 ```bash
 export AGENTSCOPE_MYSQL_TEST_DSN="agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration"
-go test -v -count=1 ./internal/storage/mysql ./test/integration
+go test -v -count=1 ./internal/storage/mysql
+go test -v -count=1 ./test/integration -run '^TestMySQL(RecordReplay|ListRuns)$'
+go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$'
 ```
+
+M2 P1 的文件、脱敏、Trace 和离线 CLI 测试只需本地文件与内存录制。
+
+```bash
+go test -count=1 ./snapshotfile ./inspect ./replay ./cmd/agentscope
+go run ./cmd/agentscope inspect snapshot testdata/snapshot-v1.json --json
+```
+
+`TestMySQLListRuns` 检查查询索引、同时间戳翻页及微秒边界，`TestMySQLCLI` 验证同一 Run 的列表、检查、两种导出及断开数据库配置后的文件读取。存储测试先用空库验证迁移及回滚。后两个测试只清理各自生成的 Run，可复用已迁移的专用测试库。CLI 日常查询使用 `AGENTSCOPE_MYSQL_DSN`，测试只由 `AGENTSCOPE_MYSQL_TEST_DSN` 启用。
+
+真实 Replay Snapshot 可能包含业务敏感数据，默认目录 `.agentscope/snapshots/` 受 Git 忽略保护。用于共享或提交的测试样本应为合成数据。Diagnostic Export 保留处理路径，便于审核自定义 JSONPath 脱敏和截断结果。
 
 ---
 
@@ -108,7 +121,7 @@ go test -v -count=1 ./internal/storage/mysql ./test/integration
 2. **`mysql-integration` Job**
    - 服务容器：`mysql:8.0`（端口 `3306`，库 `agentscope_integration`，配健康检查）。
    - 环境变量：`AGENTSCOPE_MYSQL_TEST_DSN=agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration`。
-   - 执行命令：先执行 `go test -v -count=1 ./internal/storage/mysql`（验证版本化迁移、`MigrateDown` 回滚与 MySQL Recorder 持久化，并在清理后恢复空库），再执行 `go test -v -count=1 ./test/integration -run '^TestMySQLRecordReplay$'`，校验两项均输出 `PASS`。
+   - 依次执行 MySQL 存储、录制重放与 Run 列表、P1 CLI 三组测试，并校验各目标测试实际输出 `PASS`。
 
 > [!NOTE]
 > `gofmt`、`go build ./...` 及容器镜像构建目前作为本地验证步骤执行，尚未写入 `.github/workflows/ci.yml`。

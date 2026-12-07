@@ -4,16 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
-	"github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/recording"
 )
 
 // SnapshotReader loads run metadata and its ordered events.
 type SnapshotReader interface {
-	Snapshot(ctx context.Context, runID string) (recording.Run, []recording.ExecutionEvent, error)
+	Snapshot(ctx context.Context, runID string) (recording.Snapshot, error)
 }
 
 // Session owns a snapshot and its cursor for one sequential replay.
@@ -31,7 +29,7 @@ func OpenSession(ctx context.Context, reader SnapshotReader, runID string) (*Ses
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	run, events, err := reader.Snapshot(ctx, runID)
+	snapshot, err := reader.Snapshot(ctx, runID)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
@@ -41,10 +39,10 @@ func OpenSession(ctx context.Context, reader SnapshotReader, runID string) (*Ses
 		}
 		return nil, fmt.Errorf("read snapshot %q: %w", runID, err)
 	}
-	if run.ID != runID {
+	if snapshot.Run.ID != runID {
 		return nil, &ReplayError{Kind: ErrKindInvalidRecording, RunID: runID, Message: "snapshot returned a different run"}
 	}
-	return NewSession(run, events)
+	return NewSession(snapshot.Run, snapshot.Events)
 }
 
 // NewSession validates and copies a complete recording.
@@ -85,9 +83,9 @@ func NewSession(run recording.Run, events []recording.ExecutionEvent) (*Session,
 		}
 		seen[started.CallID] = struct{}{}
 	}
-	s := &Session{run: cloneRun(run), events: make([]recording.ExecutionEvent, len(events))}
+	s := &Session{run: run.Clone(), events: make([]recording.ExecutionEvent, len(events))}
 	for i, event := range events {
-		s.events[i] = cloneEvent(event)
+		s.events[i] = event.Clone()
 	}
 	return s, nil
 }
@@ -119,12 +117,12 @@ func matchesCall(started, finished recording.ExecutionEvent) bool {
 }
 
 // Run returns an independent copy of the recorded run.
-func (s *Session) Run() recording.Run { return cloneRun(s.run) }
+func (s *Session) Run() recording.Run { return s.run.Clone() }
 
 // NextEvent returns a copy of the next event without advancing the cursor.
 func (s *Session) NextEvent() (recording.ExecutionEvent, error) {
 	event, err := s.nextEvent()
-	return cloneEvent(event), err
+	return event.Clone(), err
 }
 
 func (s *Session) nextEvent() (recording.ExecutionEvent, error) {
@@ -140,7 +138,7 @@ func (s *Session) nextEvent() (recording.ExecutionEvent, error) {
 // NextCallFinished copies the current call's finish event without consuming it.
 func (s *Session) NextCallFinished(callID string) (recording.ExecutionEvent, error) {
 	finished, err := s.callFinished(callID)
-	return cloneEvent(finished), err
+	return finished.Clone(), err
 }
 
 func (s *Session) callFinished(callID string) (recording.ExecutionEvent, error) {
@@ -204,6 +202,7 @@ func callKind(kind recording.EventKind) string {
 	}
 }
 
+// ConsumeCallResult advances past the current call pair and returns its finish event, or an error if the call failed.
 func (s *Session) consumeCallResult(ctx context.Context, callID string) (recording.ExecutionEvent, error) {
 	finished, err := s.NextCallFinished(callID)
 	if err != nil {
@@ -260,64 +259,4 @@ func (s *Session) VerifyExhausted() error {
 		Kind: ErrKindUnconsumedEvents, RunID: s.run.ID, Sequence: next.Sequence,
 		Message: fmt.Sprintf("%d events remain; next kind is %s", len(s.events)-s.cursor, next.Kind),
 	}
-}
-
-func cloneRun(run recording.Run) recording.Run {
-	run.Config = slices.Clone(run.Config)
-	run.Output = cloneMessagePtr(run.Output)
-	run.Error = clonePointer(run.Error)
-	run.RecordingError = clonePointer(run.RecordingError)
-	run.FinishedAt = clonePointer(run.FinishedAt)
-	return run
-}
-
-func cloneEvent(event recording.ExecutionEvent) recording.ExecutionEvent {
-	event.ModelInput = clonePointer(event.ModelInput)
-	if m := event.ModelInput; m != nil {
-		m.Messages = slices.Clone(m.Messages)
-		for i := range m.Messages {
-			m.Messages[i] = cloneMessage(m.Messages[i])
-		}
-		m.Tools = slices.Clone(m.Tools)
-		for i := range m.Tools {
-			m.Tools[i].Parameters = slices.Clone(m.Tools[i].Parameters)
-		}
-		m.Parameters.Temperature = clonePointer(m.Parameters.Temperature)
-		m.Parameters.TopP = clonePointer(m.Parameters.TopP)
-		m.Parameters.MaxTokens = clonePointer(m.Parameters.MaxTokens)
-	}
-	event.ModelOutput = clonePointer(event.ModelOutput)
-	if m := event.ModelOutput; m != nil {
-		m.Message = cloneMessage(m.Message)
-		m.Usage = clonePointer(m.Usage)
-	}
-	event.ToolInput = slices.Clone(event.ToolInput)
-	event.ToolOutput = slices.Clone(event.ToolOutput)
-	event.Output = cloneMessagePtr(event.Output)
-	event.Error = clonePointer(event.Error)
-	return event
-}
-
-func cloneMessagePtr(message *agentscope.Message) *agentscope.Message {
-	if message == nil {
-		return nil
-	}
-	copy := cloneMessage(*message)
-	return &copy
-}
-
-func cloneMessage(message agentscope.Message) agentscope.Message {
-	message.ToolCalls = slices.Clone(message.ToolCalls)
-	for i := range message.ToolCalls {
-		message.ToolCalls[i].Arguments = slices.Clone(message.ToolCalls[i].Arguments)
-	}
-	return message
-}
-
-func clonePointer[T any](pointer *T) *T {
-	if pointer == nil {
-		return nil
-	}
-	copy := *pointer
-	return &copy
 }

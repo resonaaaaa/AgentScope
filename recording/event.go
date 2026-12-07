@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/resonaaaaa/AgentScope/agentscope"
@@ -35,6 +36,34 @@ type ExecutionEvent struct {
 	ToolOutput  json.RawMessage           `json:"tool_output,omitempty"`
 	Output      *agentscope.Message       `json:"output,omitempty"`
 	Error       *RecordedError            `json:"error,omitempty"`
+}
+
+// Clone returns an independent copy of the event and its payloads.
+func (e ExecutionEvent) Clone() ExecutionEvent {
+	e.ModelInput = clonePointer(e.ModelInput)
+	if input := e.ModelInput; input != nil {
+		input.Messages = slices.Clone(input.Messages)
+		for i := range input.Messages {
+			input.Messages[i] = cloneMessageValue(input.Messages[i])
+		}
+		input.Tools = slices.Clone(input.Tools)
+		for i := range input.Tools {
+			input.Tools[i].Parameters = slices.Clone(input.Tools[i].Parameters)
+		}
+		input.Parameters.Temperature = clonePointer(input.Parameters.Temperature)
+		input.Parameters.TopP = clonePointer(input.Parameters.TopP)
+		input.Parameters.MaxTokens = clonePointer(input.Parameters.MaxTokens)
+	}
+	e.ModelOutput = clonePointer(e.ModelOutput)
+	if output := e.ModelOutput; output != nil {
+		output.Message = cloneMessageValue(output.Message)
+		output.Usage = clonePointer(output.Usage)
+	}
+	e.ToolInput = slices.Clone(e.ToolInput)
+	e.ToolOutput = slices.Clone(e.ToolOutput)
+	e.Output = cloneMessagePointer(e.Output)
+	e.Error = clonePointer(e.Error)
+	return e
 }
 
 // Validate checks the required payload for this event kind.
@@ -74,4 +103,28 @@ func (e ExecutionEvent) Validate() error {
 		return errors.New("event error requires kind and message")
 	}
 	return nil
+}
+
+func cloneMessagePointer(message *agentscope.Message) *agentscope.Message {
+	if message == nil {
+		return nil
+	}
+	copy := cloneMessageValue(*message)
+	return &copy
+}
+
+func cloneMessageValue(message agentscope.Message) agentscope.Message {
+	message.ToolCalls = slices.Clone(message.ToolCalls)
+	for i := range message.ToolCalls {
+		message.ToolCalls[i].Arguments = slices.Clone(message.ToolCalls[i].Arguments)
+	}
+	return message
+}
+
+func clonePointer[T any](pointer *T) *T {
+	if pointer == nil {
+		return nil
+	}
+	copy := *pointer
+	return &copy
 }

@@ -105,7 +105,9 @@ func TestRecordedRunAndCallBoundaries(t *testing.T) {
 	if err != nil || output.Content != "answer" || model.calls != 1 || tool.calls != 1 {
 		t.Fatalf("output=%#v err=%v model=%d tool=%d", output, err, model.calls, tool.calls)
 	}
-	run, events, err := recorder.Snapshot(ctx, "run-1")
+	runSnapshot, err := recorder.Snapshot(ctx, "run-1")
+	run := runSnapshot.Run
+	events := runSnapshot.Events
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +137,9 @@ func TestRecordedRunAndCallBoundaries(t *testing.T) {
 	}
 	events[1].ModelInput.Messages[0].Content = "changed"
 	run.Output.Content = "changed"
-	again, againEvents, err := recorder.Snapshot(ctx, "run-1")
+	againSnapshot, err := recorder.Snapshot(ctx, "run-1")
+	again := againSnapshot.Run
+	againEvents := againSnapshot.Events
 	if err != nil || again.Output.Content != "answer" || againEvents[1].ModelInput.Messages[0].Content != "hello" {
 		t.Fatal("snapshot exposed mutable recorder data")
 	}
@@ -147,13 +151,13 @@ func TestSnapshotRejectsNilAndCanceledContexts(t *testing.T) {
 	if err := r.StartRun(t.Context(), testRun(runID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.Snapshot(nil, runID); err == nil {
+	if _, err := r.Snapshot(nil, runID); err == nil {
 		t.Fatal("snapshot accepted a nil context")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if run, events, err := r.Snapshot(ctx, runID); !errors.Is(err, context.Canceled) || run.ID != "" || events != nil {
-		t.Fatalf("canceled snapshot returned run=%q events=%d err=%v", run.ID, len(events), err)
+	if snapshot, err := r.Snapshot(ctx, runID); !errors.Is(err, context.Canceled) || snapshot.Run.ID != "" || snapshot.Events != nil {
+		t.Fatalf("canceled snapshot returned run=%q events=%d err=%v", snapshot.Run.ID, len(snapshot.Events), err)
 	}
 }
 
@@ -249,7 +253,9 @@ func TestBusinessFailureCanCompleteRecording(t *testing.T) {
 	if !errors.Is(err, secret) {
 		t.Fatalf("business error lost: %v", err)
 	}
-	run, events, err := recorder.Snapshot(t.Context(), "run-failure")
+	runSnapshot, err := recorder.Snapshot(t.Context(), "run-failure")
+	run := runSnapshot.Run
+	events := runSnapshot.Events
 	if err != nil || run.Status != RunFailed || run.RecordingStatus != RecordingComplete || len(events) != 4 || events[2].Error == nil {
 		t.Fatalf("run=%#v events=%#v err=%v", run, events, err)
 	}
@@ -315,7 +321,8 @@ func TestRecordingFailuresPreserveOriginalErrors(t *testing.T) {
 	if !errors.Is(err, original) || !errors.As(err, &writeErr) {
 		t.Fatalf("run lost dual error: %v", err)
 	}
-	run, _, snapErr := inner.Snapshot(t.Context(), "run-dual-snapshot")
+	runSnapshot, snapErr := inner.Snapshot(t.Context(), "run-dual-snapshot")
+	run := runSnapshot.Run
 	if snapErr != nil || run.Error == nil || run.Error.Kind != agentscope.ErrorKindCanceled || run.RecordingError == nil || run.RecordingError.Kind != agentscope.ErrorKindRecording {
 		t.Fatalf("run did not separate errors: %#v %v", run, snapErr)
 	}
@@ -370,7 +377,9 @@ func TestAppendAssignsSequenceBeforeValidation(t *testing.T) {
 	if err := r.Append(ctx, event); err != nil {
 		t.Fatal(err)
 	}
-	run, events, err := r.Snapshot(ctx, "run-sequence")
+	runSnapshot, err := r.Snapshot(ctx, "run-sequence")
+	run := runSnapshot.Run
+	events := runSnapshot.Events
 	if err != nil || run.LastSequence != 2 || len(events) != 2 || events[1].Sequence != 2 {
 		t.Fatalf("sequence was not assigned: last=%d events=%#v err=%v", run.LastSequence, events, err)
 	}
@@ -396,7 +405,9 @@ func TestFinishRunKeepsStateOnPreflightFailure(t *testing.T) {
 		if err := r.FinishRun(attempt.ctx, "run-retry", attempt.output, nil); err == nil {
 			t.Fatal("finish preflight failure accepted")
 		}
-		run, events, err := r.Snapshot(ctx, "run-retry")
+		runSnapshot, err := r.Snapshot(ctx, "run-retry")
+		run := runSnapshot.Run
+		events := runSnapshot.Events
 		if err != nil || run.Status != RunRunning || run.RecordingStatus != RecordingPending || run.FinishedAt != nil || run.Output != nil || run.Error != nil || run.RecordingError != nil || len(events) != 1 {
 			t.Fatalf("finish partially committed: run=%#v events=%d err=%v", run, len(events), err)
 		}
@@ -425,7 +436,9 @@ func TestFinishRunSeparatesExecutionAndRecordingErrors(t *testing.T) {
 		if err := r.FinishRun(ctx, tc.id, nil, tc.runErr); err == nil {
 			t.Fatal("failed recording returned success")
 		}
-		run, events, err := r.Snapshot(ctx, tc.id)
+		runSnapshot, err := r.Snapshot(ctx, tc.id)
+		run := runSnapshot.Run
+		events := runSnapshot.Events
 		if err != nil || run.Status != tc.wantState || (run.Error != nil) != tc.wantError || run.RecordingStatus != RecordingFailed || run.RecordingError == nil || run.RecordingError.Kind != agentscope.ErrorKindRecording || run.FinishedAt == nil || len(events) != 2 {
 			t.Fatalf("errors not separated: run=%#v events=%#v err=%v", run, events, err)
 		}
@@ -448,7 +461,8 @@ func TestRecordRunMarksLoopStoppedByRecordingFailureAsFailed(t *testing.T) {
 	if !errors.As(err, &writeErr) || output.Content != "" || model.calls != 1 {
 		t.Fatalf("output=%#v err=%v model calls=%d", output, err, model.calls)
 	}
-	run, _, snapErr := inner.Snapshot(t.Context(), "run-recording-stop")
+	runSnapshot, snapErr := inner.Snapshot(t.Context(), "run-recording-stop")
+	run := runSnapshot.Run
 	if snapErr != nil || run.Status != RunFailed || run.RecordingStatus != RecordingFailed || run.Error != nil || run.RecordingError == nil {
 		t.Fatalf("run=%#v err=%v", run, snapErr)
 	}
@@ -466,7 +480,8 @@ func TestIncompleteCallsMarkRecordingFailed(t *testing.T) {
 	if err := r.FinishRun(ctx, "run-incomplete", &agentscope.Message{Role: agentscope.RoleAssistant}, nil); err == nil {
 		t.Fatal("incomplete recording returned success")
 	}
-	run, _, err := r.Snapshot(ctx, "run-incomplete")
+	runSnapshot, err := r.Snapshot(ctx, "run-incomplete")
+	run := runSnapshot.Run
 	if err != nil || run.Status != RunSucceeded || run.RecordingStatus != RecordingFailed || run.RecordingError == nil {
 		t.Fatalf("run=%#v err=%v", run, err)
 	}
@@ -487,7 +502,9 @@ func TestAppendCanceledContextDoesNotFailCompletedRecording(t *testing.T) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		t.Fatalf("expected non-pending error, got %v", err)
 	}
-	run, events, err := r.Snapshot(ctx, "run-completed")
+	runSnapshot, err := r.Snapshot(ctx, "run-completed")
+	run := runSnapshot.Run
+	events := runSnapshot.Events
 	if err != nil || run.RecordingStatus != RecordingComplete || run.RecordingError != nil || len(events) != 2 {
 		t.Fatalf("completed recording changed: run=%#v events=%d err=%v", run, len(events), err)
 	}
@@ -510,7 +527,9 @@ func TestAppendFailurePreservesRecordingError(t *testing.T) {
 		if err := r.Append(ctx, ExecutionEvent{RunID: "run-existing-error"}); err == nil {
 			t.Fatal("invalid append accepted")
 		}
-		run, events, err := r.Snapshot(t.Context(), "run-existing-error")
+		runSnapshot, err := r.Snapshot(t.Context(), "run-existing-error")
+		run := runSnapshot.Run
+		events := runSnapshot.Events
 		if err != nil || run.RecordingStatus != RecordingFailed || run.RecordingError == nil || *run.RecordingError != *original || len(events) != 1 {
 			t.Fatalf("original recording error changed: run=%#v events=%d err=%v", run, len(events), err)
 		}
@@ -562,7 +581,9 @@ func TestAppendRejectsReusedCompletedCallID(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "already used") {
 		t.Fatalf("reused CallID error = %v", err)
 	}
-	run, events, err := r.Snapshot(ctx, runID)
+	runSnapshot, err := r.Snapshot(ctx, runID)
+	run := runSnapshot.Run
+	events := runSnapshot.Events
 	if err != nil || run.RecordingStatus != RecordingFailed || run.RecordingError == nil || len(events) != 3 {
 		t.Fatalf("run=%#v events=%#v err=%v", run, events, err)
 	}
@@ -588,12 +609,13 @@ func TestAppendRejectsMismatchedFinishedToolName(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no matching start") {
 		t.Fatalf("mismatched ToolName error = %v", err)
 	}
-	run, events, err := r.Snapshot(ctx, runID)
+	runSnapshot, err := r.Snapshot(ctx, runID)
+	run := runSnapshot.Run
+	events := runSnapshot.Events
 	if err != nil || run.RecordingStatus != RecordingFailed || run.RecordingError == nil || len(events) != 2 {
 		t.Fatalf("run=%#v events=%#v err=%v", run, events, err)
 	}
 }
-
 
 type finishContextRecorder struct {
 	inner     *InMemoryRecorder

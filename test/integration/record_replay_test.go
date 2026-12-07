@@ -390,7 +390,9 @@ func TestMySQLRecordReplay(t *testing.T) {
 	if err != nil || want.Content != productAnswer || counts.http.Load() != 3 || counts.tool.Load() != 2 {
 		t.Fatalf("recorded answer=%q HTTP=%d tools=%d err=%v", want.Content, counts.http.Load(), counts.tool.Load(), err)
 	}
-	saved, events, err := writer.Snapshot(ctx, run.ID)
+	savedSnapshot, err := writer.Snapshot(ctx, run.ID)
+	saved := savedSnapshot.Run
+	events := savedSnapshot.Events
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +406,9 @@ func TestMySQLRecordReplay(t *testing.T) {
 		t.Fatal("expected recorded provider HTTP 429")
 	}
 	assertNoSecret(t, fixtureAPIKey, err.Error())
-	savedFailure, failureEvents, err := writer.Snapshot(ctx, failed.ID)
+	savedFailureSnapshot, err := writer.Snapshot(ctx, failed.ID)
+	savedFailure := savedFailureSnapshot.Run
+	failureEvents := savedFailureSnapshot.Events
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +422,9 @@ func TestMySQLRecordReplay(t *testing.T) {
 	if !errors.Is(err, demoagent.ErrToolExecution) || counts.http.Load() != 5 || counts.tool.Load() != 3 {
 		t.Fatalf("expected the recorded tool to fail after one execution, got %v", err)
 	}
-	savedToolFailure, toolEvents, err := writer.Snapshot(ctx, toolFailure.ID)
+	savedToolFailureSnapshot, err := writer.Snapshot(ctx, toolFailure.ID)
+	savedToolFailure := savedToolFailureSnapshot.Run
+	toolEvents := savedToolFailureSnapshot.Events
 	if err != nil || savedToolFailure.Status != recording.RunFailed || savedToolFailure.RecordingStatus != recording.RecordingComplete {
 		t.Fatalf("expected a complete tool failure recording, got %s/%s: %v", savedToolFailure.Status, savedToolFailure.RecordingStatus, err)
 	}

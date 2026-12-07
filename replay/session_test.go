@@ -151,20 +151,20 @@ func TestNewSessionAcceptsCompleteFailedRun(t *testing.T) {
 	}
 }
 
-type snapshotReaderFunc func(context.Context, string) (recording.Run, []recording.ExecutionEvent, error)
+type snapshotReaderFunc func(context.Context, string) (recording.Snapshot, error)
 
-func (f snapshotReaderFunc) Snapshot(ctx context.Context, id string) (recording.Run, []recording.ExecutionEvent, error) {
+func (f snapshotReaderFunc) Snapshot(ctx context.Context, id string) (recording.Snapshot, error) {
 	return f(ctx, id)
 }
 
 func TestOpenSession(t *testing.T) {
 	run, events := sessionFixture()
 	ctx := t.Context()
-	reader := snapshotReaderFunc(func(gotCtx context.Context, id string) (recording.Run, []recording.ExecutionEvent, error) {
+	reader := snapshotReaderFunc(func(gotCtx context.Context, id string) (recording.Snapshot, error) {
 		if gotCtx != ctx || id != run.ID {
 			t.Fatalf("unexpected snapshot request for %q", id)
 		}
-		return run, events, nil
+		return recording.Snapshot{Run: run, Events: events}, nil
 	})
 	session, err := replay.OpenSession(ctx, reader, run.ID)
 	if err != nil {
@@ -175,8 +175,8 @@ func TestOpenSession(t *testing.T) {
 	}
 
 	sourceErr := errors.New("snapshot unavailable")
-	failing := snapshotReaderFunc(func(context.Context, string) (recording.Run, []recording.ExecutionEvent, error) {
-		return recording.Run{}, nil, sourceErr
+	failing := snapshotReaderFunc(func(context.Context, string) (recording.Snapshot, error) {
+		return recording.Snapshot{}, sourceErr
 	})
 	_, err = replay.OpenSession(ctx, failing, run.ID)
 	if !errors.Is(err, sourceErr) {
@@ -187,15 +187,15 @@ func TestOpenSession(t *testing.T) {
 		t.Fatalf("storage read error was misclassified as ReplayError: %#v", replayErr)
 	}
 
-	corrupted := snapshotReaderFunc(func(context.Context, string) (recording.Run, []recording.ExecutionEvent, error) {
-		return recording.Run{}, nil, fmt.Errorf("%w: missing event", recording.ErrInvalidRecording)
+	corrupted := snapshotReaderFunc(func(context.Context, string) (recording.Snapshot, error) {
+		return recording.Snapshot{}, fmt.Errorf("%w: missing event", recording.ErrInvalidRecording)
 	})
 	_, err = replay.OpenSession(ctx, corrupted, run.ID)
 	replayFailure(t, err, replay.ErrKindInvalidRecording, run.ID, 0)
 
-	unexpectedReader := snapshotReaderFunc(func(context.Context, string) (recording.Run, []recording.ExecutionEvent, error) {
+	unexpectedReader := snapshotReaderFunc(func(context.Context, string) (recording.Snapshot, error) {
 		t.Fatal("reader called without valid inputs")
-		return recording.Run{}, nil, nil
+		return recording.Snapshot{}, nil
 	})
 	for _, tt := range []struct {
 		name   string
@@ -222,16 +222,16 @@ func TestOpenSession(t *testing.T) {
 	}
 	canceled, cancel = context.WithCancel(ctx)
 	defer cancel()
-	cancelingReader := snapshotReaderFunc(func(context.Context, string) (recording.Run, []recording.ExecutionEvent, error) {
+	cancelingReader := snapshotReaderFunc(func(context.Context, string) (recording.Snapshot, error) {
 		cancel()
-		return run, events, nil
+		return recording.Snapshot{Run: run, Events: events}, nil
 	})
 	if _, err := replay.OpenSession(canceled, cancelingReader, run.ID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation during snapshot = %v", err)
 	}
 
-	other := snapshotReaderFunc(func(context.Context, string) (recording.Run, []recording.ExecutionEvent, error) {
-		return run, events, nil
+	other := snapshotReaderFunc(func(context.Context, string) (recording.Snapshot, error) {
+		return recording.Snapshot{Run: run, Events: events}, nil
 	})
 	_, err = replay.OpenSession(ctx, other, "another-run")
 	replayFailure(t, err, replay.ErrKindInvalidRecording, "another-run", 0)

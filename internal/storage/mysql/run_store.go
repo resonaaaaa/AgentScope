@@ -198,6 +198,9 @@ func readRun(ctx context.Context, tx *sql.Tx, id string, lock bool) (recording.R
 	err := tx.QueryRowContext(ctx, query, id).Scan(&run.ID, &run.AgentType, &run.AgentVersion, &run.Input, &config,
 		&run.Status, &run.RecordingStatus, &output, &runError, &recordingError, &started, &finished, &run.LastSequence)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return run, fmt.Errorf("%w: %q", recording.ErrRunNotFound, id)
+		}
 		return run, fmt.Errorf("read run: %w", err)
 	}
 	run.Config = config
@@ -217,5 +220,8 @@ func readRun(ctx context.Context, tx *sql.Tx, id string, lock bool) (recording.R
 		at, err = time.Parse("2006-01-02 15:04:05", finished.String)
 		run.FinishedAt = &at
 	}
-	return run, err
+	if err != nil {
+		return run, fmt.Errorf("%w: invalid run time", recording.ErrInvalidRecording)
+	}
+	return run, nil
 }

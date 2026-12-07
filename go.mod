@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/joho/godotenv v1.5.1
+	github.com/theory/jsonpath v0.12.1
 )
 
 require (
