@@ -69,6 +69,7 @@ func shape(required, optional string, nested map[string]check) check {
 	}
 }
 
+// array checks that the data is a JSON array and applies the element check to each entry.
 func array(element check) check {
 	return func(data json.RawMessage) error {
 		var entries []json.RawMessage
@@ -145,6 +146,7 @@ func enumString(values ...string) check {
 	}
 }
 
+// checkEvent checks that the event has the required fields and that call_id is present only for call events.
 func checkEvent(data json.RawMessage) error {
 	fields, err := object(data, "run_id sequence kind at payload", "call_id", map[string]check{"at": timeValue})
 	if err != nil {
@@ -161,6 +163,7 @@ func checkEvent(data json.RawMessage) error {
 	return nil
 }
 
+// checkEventPayload checks that the payload has the required fields for the event kind.
 func checkEventPayload(kind recording.EventKind, data json.RawMessage) error {
 	switch kind {
 	case recording.EventRunStarted:
