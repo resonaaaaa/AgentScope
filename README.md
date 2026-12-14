@@ -10,7 +10,7 @@
 
 ## 1. AgentScope 是什么
 
-AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试平台（Agent Execution Debugging & Regression Platform），产品主线为 **Record → Replay → Diff → Evaluate**。
+AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试平台，工作流涵盖 **Record → Replay → Inspect → Diff → Evaluate → Regression**。
 
 它不要求开发者重写或迁移到特定的 Agent 框架，而是保留用户原有的 Agent Loop，通过在 `Model` 与 `ToolExecutor` 接口边界接入装饰器与适配器，提供：
 
@@ -18,7 +18,7 @@ AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试�
 - **Record**：在调用边界以 fail-closed 方式将运行元数据与有序交互事件持久化至 MySQL 8.0。
 - **Replay**：在断网或无真实凭证的离线环境中，按语义严格校验历史请求、返回历史响应或历史错误，并在越界触达真实入口时通过 Tripwire 立即阻断。
 
-> 已实现录制、离线重放、轨迹检查、对比、确定性评估和回归测试集。
+`cmd/demo` 演示现有 Agent 如何接入录制与重放。`cmd/agentscope` 提供 `runs`、`inspect`、`export`、`diff`、`eval` 和 `test` 六个子命令。Go 测试可用 `agentscopetest` 驱动当前 Agent 执行严格重放或录制回归。 [核心接口](docs/design/core-types.md) · [M2.4 验收记录](docs/work%20record/工作记录%20M2.4.md)
 
 ---
 
@@ -40,7 +40,7 @@ AgentScope 通过 **边界录制 + 严格语义匹配（Matcher）+ Tripwire 阻
 
 ---
 
-## 3. 核心架构图
+## 3. Demo 执行与录制架构
 
 ```mermaid
 flowchart LR
@@ -74,14 +74,20 @@ flowchart LR
 ```text
 AgentScope/
 ├── agentscope/                 # 核心领域层：Message、Model、ToolRegistry、SemanticError
+├── agentscopetest/             # Go 测试中的严格重放、内存录制与断言
+├── cmd/agentscope/             # 查询、检查、导出、对比、评估及回归套件 CLI
 ├── cmd/demo/                   # CLI 示例入口（live / record / replay 三种模式）
+├── diff/                       # 轨迹对齐、字段比较及结构化报告
+├── evaluate/                   # 确定性规则编译与评估
+├── inspect/                    # 从 Snapshot 聚合 Trace 与 Step
 ├── docs/
 │   ├── 产品定位.md              # 产品蓝图与版本规划
 │   ├── testing.md              # 测试分层、环境配置与 CI 说明
 │   ├── design/
 │   │   ├── core-types.md       # 已实现核心类型与各层实现参考
-│   │   ├── 架构指导-第一版.md     # M1 架构指导
-│   │   └── 设计草案.md          # M1 各模块与 Phase 4 设计草案
+│   │   ├── M1架构指导.md        # M1 架构指导
+│   │   ├── M1设计草案.md        # M1 实施设计
+│   │   └── M2设计草案.md        # M2 实施设计
 │   └── milestones/
 │       └── 里程碑一-核心录制与离线重放.md
 ├── internal/
@@ -91,8 +97,12 @@ AgentScope/
 ├── migrations/                 # 内嵌版本化 SQL 迁移脚本（001_recording.up.sql / .down.sql）
 ├── provider/deepseek/          # DeepSeek 非流式 Chat Completions HTTP 客户端与适配器
 ├── recording/                  # Recorder 接口、InMemoryRecorder、RecordRun 与边界装饰器
+├── regression/                 # Suite 配置、Case 执行及结果汇总
 ├── replay/                     # Session、JSON 语义 Matcher、ReplayModel/Tool、ReplayRun、Tripwire
+├── runquery/                   # Run 列表筛选与分页契约
+├── snapshotfile/               # Replay Snapshot 与 Diagnostic Export
 ├── test/integration/           # 真实 MySQL + 本地模拟 DeepSeek + Live E2E 集成测试
+├── testdata/                    # 合成快照、规则和 Suite 样本
 ├── .github/workflows/ci.yml    # GitHub Actions CI（unit + mysql-integration）
 ├── .env.example                # 环境变量配置模板
 ├── go.mod
@@ -233,7 +243,30 @@ DEEPSEEK_MODEL=deepseek-chat go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d
 
 ---
 
-## 9. 评估一条历史轨迹
+## 9. 查询、检查和导出历史 Run
+
+读取数据库的命令使用 `AGENTSCOPE_MYSQL_DSN`。文件检查模式可以离线读取 Replay Snapshot 或 Diagnostic Export。
+
+```bash
+go run ./cmd/agentscope runs --status succeeded --limit 20 --json
+go run ./cmd/agentscope inspect run RUN_ID --json
+go run ./cmd/agentscope inspect snapshot testdata/snapshot-v1.json
+go run ./cmd/agentscope export run RUN_ID --format replay
+go run ./cmd/agentscope export run RUN_ID --format diagnostic --max-text-bytes 1024
+```
+
+Replay Snapshot 保留原始业务数据，默认导出到 Git 忽略的 `.agentscope/snapshots/`。诊断文件用于分享和检查，支持按字段脱敏及截断。分享前根据业务数据选择脱敏策略。 [导出与快照契约](docs/design/core-types.md)
+
+## 10. 比较两条历史轨迹
+
+```bash
+go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
+go run ./cmd/agentscope diff run BASELINE_ID snapshot testdata/diff-candidate.json
+```
+
+两侧各自选择 Run 或原始快照。样本重现了工具参数变化及候选录制中断，报告给出首个已确认的执行分歧和观测缺口。比较成功时退出码为 `0`，即使发现差异。文本默认折叠未变化的步骤，`--show-unchanged` 可以展开，JSON 始终保留完整对齐。
+
+## 11. 评估一条历史轨迹
 
 `eval` 从原始 Replay Snapshot 或 MySQL 读取一次 Run，按配置顺序检查全部规则。离线示例只读取仓库中的合成数据，无需模型密钥和数据库。
 
@@ -250,16 +283,34 @@ go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testda
 
 ---
 
-## 10. 执行回归测试集
+## 12. 执行回归测试集
 
 ```bash
 go build ./cmd/agentscope
 ./agentscope test --suite testdata/m24/suite.json --json
 ```
 
-样本包含两个 Case，基线通过，候选在 Sequence 4 的实际工具入参检查失败，退出码为 `1`。`candidate` 与可选的 `baseline` 分别选择数据库 Run 或原始快照，快照相对路径从 Suite 文件所在目录解析。规则按版本化配置引用，Diff 提供额外定位。
+Windows PowerShell 使用 `.\agentscope.exe`。样本包含两个 Case，基线通过，候选在 Sequence 4 的实际工具入参检查失败，退出码为 `1`。将配置复制到同一目录并只保留 `complete-baseline`，可以验证退出码 `0`。 [Suite 样本](testdata/m24/suite.json)
 
-`agentscopetest.ReplayCase` 用当前 Agent 和工具定义验证严格重放。`RecordCase` 可以注入确定性模型或由测试显式启用的真实模型，用同一套规则评估新录制。完整 Go 示例见 [集成测试指南](test/integration/README.md#m24-回归测试)。
+Suite 使用独立的 `schema_version: "1.0.0"`。每个 Case 通过 `rule_set` 引用 `rule_sets` 中的一份版本化 Eval 配置。`candidate` 与可选的 `baseline` 各自选择数据库 Run 或 Replay Snapshot。快照相对路径以 Suite 文件所在目录为准。CLI 按顺序检查所有 Case。候选已经生成评估结果时，即使基线读取或比较失败，报告也会保留该结果。可选 Diff 的差异用于定位原因，规则决定业务结论。
+
+| 退出码 | Suite 结果 |
+| --- | --- |
+| `0` | 全部 Case 通过。 |
+| `1` | 报告已完整输出，至少一案规则未通过。 |
+| `2` | 参数、Suite 配置或所需数据库配置非法。 |
+| `3` | 读取、执行或报告写入失败。若同时有规则失败，仍返回 `3`。 |
+
+### 在 Go 测试中驱动 Agent
+
+- `agentscopetest.ReplayCase` 使用当前 Agent、配置与工具定义做严格重放，规则使用原快照中的证据。离线测试无需模型密钥、MySQL 或外部网络。
+- `agentscopetest.RecordCase` 使用注入的模型和工具生成新的内存录制，返回原始快照与评估结果。默认受控测试使用本地 TLS 服务，无需真实模型或 MySQL。
+- `TestLiveProviderRegression` 默认跳过。需要真实模型验收时，设置 `AGENTSCOPE_LIVE_E2E=1`、`DEEPSEEK_API_KEY` 和 `DEEPSEEK_MODEL`，再执行该测试。此入口使用内存录制，单案最多两次模型调用。 [可运行的 Go 示例与门控命令](test/integration/README.md#m24-回归测试)
+
+```bash
+go test -v -count=1 ./agentscopetest -run '^TestStrictReplay$'
+go test -v -count=1 ./test/integration -run '^TestControlledProviderRegression$'
+```
 
 ---
 
@@ -267,7 +318,7 @@ go build ./cmd/agentscope
 
 ## 1. What Is AgentScope
 
-AgentScope is an **Agent Execution Debugging & Regression Platform** built for **Go Agent engineers**, centered around the **Record → Replay → Diff → Evaluate** workflow.
+AgentScope is an execution debugging and regression platform for **Go Agent developers**. Its workflow covers **Record → Replay → Inspect → Diff → Evaluate → Regression**.
 
 Instead of forcing you to rewrite your Agent onto a proprietary loop, AgentScope wraps your existing `Model` and `ToolExecutor` boundaries and provides three execution modes:
 
@@ -275,7 +326,7 @@ Instead of forcing you to rewrite your Agent onto a proprietary loop, AgentScope
 - **Record**: Captures run metadata and ordered boundary events into MySQL 8.0 with fail-closed durability.
 - **Replay**: Reproduces a recorded execution strictly offline—without network access or API keys—by semantically matching every model/tool request, restoring historical responses or errors, and blocking unintended real calls with Tripwires.
 
-> AgentScope supports recording, offline replay, inspection, trace comparison, deterministic evaluation and regression suites.
+`cmd/demo` shows how to record and replay an Agent. `cmd/agentscope` provides `runs`, `inspect`, `export`, `diff`, `eval`, and `test`. In Go tests, `agentscopetest` runs the current Agent against a recording or captures a fresh run for evaluation. [Core types](docs/design/core-types.md) · [M2.4 verification log](docs/work%20record/工作记录%20M2.4.md)
 
 ---
 
@@ -297,7 +348,7 @@ AgentScope solves this through **Boundary Recording + Semantic Matching + Tripwi
 
 ---
 
-## 3. Core Architecture
+## 3. Demo Execution and Recording Architecture
 
 ```mermaid
 flowchart LR
@@ -331,14 +382,20 @@ flowchart LR
 ```text
 AgentScope/
 ├── agentscope/                 # Core domain types: Message, Model, ToolRegistry, SemanticError
+├── agentscopetest/             # Strict replay, in-memory recording, and Go test assertions
+├── cmd/agentscope/             # Query, inspect, export, diff, eval, and suite commands
 ├── cmd/demo/                   # CLI entrypoint supporting live / record / replay modes
+├── diff/                       # Trace alignment, field comparison, and reports
+├── evaluate/                   # Deterministic rule compilation and evaluation
+├── inspect/                    # Snapshot-to-Trace aggregation
 ├── docs/
 │   ├── 产品定位.md              # Product vision & roadmap
 │   ├── testing.md              # Test layers, environment setup & CI strategy
 │   ├── design/
 │   │   ├── core-types.md       # Implemented core types & layer reference
-│   │   ├── 架构指导-第一版.md     # M1 architecture guide
-│   │   └── 设计草案.md          # M1 component & Phase 4 design drafts
+│   │   ├── M1架构指导.md        # M1 architecture guide
+│   │   ├── M1设计草案.md        # M1 implementation design
+│   │   └── M2设计草案.md        # M2 implementation design
 │   └── milestones/
 │       └── 里程碑一-核心录制与离线重放.md
 ├── internal/
@@ -348,8 +405,12 @@ AgentScope/
 ├── migrations/                 # Embedded versioned SQL migrations (001_recording.up.sql / .down.sql)
 ├── provider/deepseek/          # Non-streaming DeepSeek Chat Completions HTTPS client & adapter
 ├── recording/                  # Recorder interface, InMemoryRecorder, RecordRun & decorators
+├── regression/                 # Suite configuration, case execution, and summaries
 ├── replay/                     # Session, semantic JSON Matcher, ReplayModel/Tool, ReplayRun, Tripwire
+├── runquery/                   # Run filters and pagination
+├── snapshotfile/               # Replay Snapshot and Diagnostic Export
 ├── test/integration/           # Real MySQL + local TLS mock DeepSeek + gated Live E2E tests
+├── testdata/                    # Synthetic snapshots, rules, and suite fixtures
 ├── .github/workflows/ci.yml    # GitHub Actions CI (unit + mysql-integration)
 ├── .env.example                # Environment variable template
 ├── go.mod
@@ -434,7 +495,8 @@ Linux / macOS (Bash):
 ```bash
 export AGENTSCOPE_MYSQL_TEST_DSN="agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration"
 go test -v -count=1 ./internal/storage/mysql
-go test -v -count=1 ./test/integration -run '^TestMySQLRecordReplay$'
+go test -v -count=1 ./test/integration -run '^TestMySQL(RecordReplay|ListRuns)$'
+go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$'
 ```
 
 Windows (PowerShell):
@@ -442,7 +504,8 @@ Windows (PowerShell):
 ```powershell
 $env:AGENTSCOPE_MYSQL_TEST_DSN = "agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration"
 go test -v -count=1 ./internal/storage/mysql
-go test -v -count=1 ./test/integration -run '^TestMySQLRecordReplay$'
+go test -v -count=1 ./test/integration -run '^TestMySQL(RecordReplay|ListRuns)$'
+go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$'
 ```
 
 ### Gated Live DeepSeek E2E Test
@@ -543,9 +606,27 @@ go build ./cmd/agentscope
 ./agentscope test --suite testdata/m24/suite.json --json
 ```
 
-The sample passes its baseline case and fails the candidate's tool argument rule at Sequence 4. The command exits with `1`. A case reads a stored run or an original Replay Snapshot, and it can compare the candidate with an optional baseline. Relative snapshot paths resolve from the suite file. A case execution error takes precedence over rule failures and gives exit code `3`.
+On Windows PowerShell, use `.\agentscope.exe`. The sample passes its baseline case and fails the candidate's tool argument rule at Sequence 4, so the command exits with `1`. Copy the configuration into the same directory and keep only `complete-baseline` to verify exit code `0`. [Sample suite](testdata/m24/suite.json)
 
-In Go tests, use `agentscopetest.ReplayCase` to validate the current Agent against a recording or `RecordCase` to evaluate a fresh recording with injected dependencies. See the [integration test guide](test/integration/README.md#m24-回归测试) for a runnable example.
+The suite has its own `schema_version: "1.0.0"`. Each case uses `rule_set` to reference a versioned Eval configuration in `rule_sets`. The required `candidate` and optional `baseline` can each be a stored Run or an original Replay Snapshot. Resolve relative snapshot paths from the suite file's directory. The CLI runs cases in declaration order and retains the candidate evaluation if a later baseline read or comparison fails. The optional Diff gives diagnostic context, and rules determine whether the candidate passes.
+
+| Exit code | Suite result |
+| --- | --- |
+| `0` | All cases passed. |
+| `1` | The report was written and at least one case failed its rules. |
+| `2` | Invalid arguments, suite configuration, or required database configuration. |
+| `3` | Read, execution, or output failure. This takes precedence over rule failures. |
+
+### Run the Agent in Go tests
+
+- `agentscopetest.ReplayCase` uses the current Agent, configuration, and tool definitions for strict replay. Rules use evidence from the original snapshot. Offline tests require no model credentials, MySQL, or external network.
+- `agentscopetest.RecordCase` runs with injected models and tools, then returns the raw snapshot and evaluation result. The default controlled regression test uses a local TLS server and runs without MySQL or a live model.
+- `TestLiveProviderRegression` skips by default. To run it, set `AGENTSCOPE_LIVE_E2E=1`, `DEEPSEEK_API_KEY`, and `DEEPSEEK_MODEL`. The test records in memory and allows at most two model calls per case. [Runnable Go example and live test command](test/integration/README.md#m24-回归测试)
+
+```bash
+go test -v -count=1 ./agentscopetest -run '^TestStrictReplay$'
+go test -v -count=1 ./test/integration -run '^TestControlledProviderRegression$'
+```
 
 ## License
 
