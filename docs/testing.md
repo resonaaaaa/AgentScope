@@ -24,6 +24,7 @@
 | **DeepSeek Provider (`provider/deepseek/`)** | 请求/响应 DTO 转换、关闭 Thinking 与非流式约束、参数未设置与显式零值区分、`8 MiB` 响应体上限、非 2xx 与 HTTP 200 `error` 解析、`APIError` 语义与 API Key 脱敏 |
 | **Recording (`recording/`)** | `RunStatus` 与 `RecordingStatus` 双状态转换、调用 `Started`/`Finished` 顺序与 `CallID` 配对、fail-closed 写入失败隔离、错误分类（`RecordError`）与 `errors.Join` 保留 |
 | **Replay (`replay/`)** | 快照加载与完整性校验、深拷贝隔离、游标探测/推进与耗尽检查、JSON 语义比较（`UseNumber` 精度与脱敏摘要）、`ReplayModel`/`ReplayToolExecutor`、工具乱序识别、历史调用错误（含 `Canceled`/`DeadlineExceeded`）恢复、`ReplayRun` 首错保留与结果核验 |
+| **Diff (`diff/`, `cmd/agentscope/`)** | 确定性 LCS、精确 JSON 数值、消息历史增量及回退、执行与录制失败、未知尾部、指标覆盖、首个分歧、资源上限及报告凭证保护 |
 | **Tripwire (`replay/tripwire.go`)** | 拦截 `deepseek.Client` HTTP 传输层（关闭而不读取 `req.Body`）、拦截 `TripwireToolExecutor`、端到端验证重放与绕过场景下真实 HTTP 与工具调用计数均为 `0` |
 | **MySQL Recorder (`internal/storage/mysql/`)** | 版本化迁移（幂等与 `MigrateDown` 回滚）、独立连接池 `Snapshot` 读取、事务边界、`FinishRun` 原子最终化、网络错误重试与提交确认（`verifyEvent`）、唯一键冲突（`ErrEventConflict`/`ErrSequenceConflict`）与 `ErrUnconfirmed` |
 | **Integration & Demo (`test/integration/`, `cmd/demo/`)** | 真实 MySQL 跨连接池 Record → 断网 Replay（含完整失败 Run 重放与两个只读工具）、输入/配置/模型/消息/参数/工具定义/工具名/工具参数偏离与 Tripwire 绕过、未完成/损坏录制拒绝、`.env` 与环境变量优先级及脱敏配置校验 |
@@ -86,9 +87,18 @@ go test -count=1 ./snapshotfile ./inspect ./replay ./cmd/agentscope
 go run ./cmd/agentscope inspect snapshot testdata/snapshot-v1.json --json
 ```
 
-`TestMySQLListRuns` 检查查询索引、同时间戳翻页及微秒边界，`TestMySQLCLI` 验证同一 Run 的列表、检查、两种导出及断开数据库配置后的文件读取。存储测试先用空库验证迁移及回滚。后两个测试只清理各自生成的 Run，可复用已迁移的专用测试库。CLI 日常查询使用 `AGENTSCOPE_MYSQL_DSN`，测试只由 `AGENTSCOPE_MYSQL_TEST_DSN` 启用。
+`TestMySQLListRuns` 检查查询索引、同时间戳翻页及微秒边界。`TestMySQLCLI` 验证列表、检查、两种导出、离线文件读取、两条数据库 Run 的 Diff 以及两种混合来源顺序。存储测试先用空库验证迁移及回滚。后两个测试只清理各自生成的 Run，可复用已迁移的专用测试库。CLI 日常查询使用 `AGENTSCOPE_MYSQL_DSN`，测试只由 `AGENTSCOPE_MYSQL_TEST_DSN` 启用。
 
 真实 Replay Snapshot 可能包含业务敏感数据，默认目录 `.agentscope/snapshots/` 受 Git 忽略保护。用于共享或提交的测试样本应为合成数据。Diagnostic Export 保留处理路径，便于审核自定义 JSONPath 脱敏和截断结果。
+
+M2 P2 的纯 Diff 和文件 CLI 用例可以离线运行。合成样本包含重复工具调用和录制失败，基线后续模型步骤在候选侧记为观测缺口。
+
+```bash
+go test -count=1 ./diff ./replay ./inspect ./snapshotfile ./cmd/agentscope
+go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
+go test -count=1 ./...
+go vet ./...
+```
 
 ---
 

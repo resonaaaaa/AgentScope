@@ -14,6 +14,15 @@ import (
 
 func validID(id string) bool { return id != "" && strings.TrimSpace(id) == id && len(id) <= 255 }
 
+func loadSnapshotFile(ctx context.Context, path string) (snapshotfile.LoadedSnapshot, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return snapshotfile.LoadedSnapshot{}, err
+	}
+	defer file.Close()
+	return (snapshotfile.Loader{}).Load(ctx, file)
+}
+
 func runInspect(ctx context.Context, args []string, out io.Writer) error {
 	fs := flagSet("inspect")
 	asJSON := fs.Bool("json", false, "output JSON")
@@ -33,12 +42,7 @@ func runInspect(ctx context.Context, args []string, out io.Writer) error {
 	var source snapshotfile.LoadedSnapshot
 	switch positionals[0] {
 	case "snapshot":
-		file, err := os.Open(positionals[1])
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		source, err = (snapshotfile.Loader{}).Load(ctx, file)
+		source, err = loadSnapshotFile(ctx, positionals[1])
 		if err != nil {
 			return err
 		}

@@ -3,3 +3,4 @@
 !.env.example
 .agentscope/snapshots/
 .agentscope-export-*
+.agents/

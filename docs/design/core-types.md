@@ -1,6 +1,8 @@
 # AgentScope 核心类型与实现参考
 
-> **文档定位**：本文档按功能层次记录 AgentScope **已实现**的核心类型、接口、方法签名及其设计原因。M1 的设计背景见 [M1设计草案.md](./M1设计草案.md)，M2.1 的契约与后续待实施部分见 [M2设计草案.md](./M2设计草案.md)。本副本依据当前工作区代码更新，供核对后合并。
+AgentScope 按模型和工具的调用边界记录执行过程。一次 Run 先由 Agent 组织请求，经过组装层选定的 Provider 或替代实现。录制模式把每次调用的起止事件与 Run 结果写入存储。读取侧再按用途取用这些记录。Replay 依照原事件序列验证当前执行，Inspect 将事件合成可查看的 Step，Diff 则从两份 Trace 寻找有证据支持的变化。
+
+本文按依赖关系说明 AgentScope 的核心类型、接口和实现约定，涵盖 M1 的执行、录制与重放，M2.1 的 Run 查询、快照与轨迹检查，以及 M2.2 的轨迹比较。第十一层说明 Diff 的比较规则与已知边界，第十二层说明 CLI 的来源装配和报告输出。 [M1 设计草案](./M1设计草案.md) · [M2 设计草案](./M2设计草案.md) · [M2.2 工作记录](../work%20record/工作记录%20M2.2.md)
 
 # 第一层：核心领域层（`agentscope/`）
 
@@ -279,6 +281,8 @@ type SemanticError interface {
 
 # 第二层：Agent 执行层（`internal/demoagent/`）
 
+`Agent.Run` 控制一轮模型生成怎样衔接到下一轮。它维护消息历史，在模型要求使用工具时调用 Registry，并把工具结果加入后续请求。让 `cmd/demo` 在构造 `Agent` 时提供 Model 和工具执行器，三种运行模式就可以沿用同一套请求生成规则。模型调用在哪一层被执行、录制或重放，由注入的实现决定。 [Agent 实现](../../internal/demoagent/agent.go) · [模式装配](../../cmd/demo/main.go)
+
 ### Agent 与 AgentConfig
 
 ```go
@@ -300,25 +304,26 @@ func NewAgent(model agentscope.Model, registry *agentscope.ToolRegistry, config 
 func (a *Agent) Run(ctx context.Context, input string) (agentscope.Message, error)
 ```
 
-| 方法 | 职责与实现说明 |
-| --- | --- |
-| `NewAgent` | 注入 `agentscope.Model`、`*agentscope.ToolRegistry` 与 `AgentConfig`，构造并返回 `*Agent`。 |
-| `Run` | 先校验 `model`、`ctx`、`MaxModelCall >= 0`、`Timeout >= 0`，按 `Timeout > 0` 派生超时 Context 并初始化消息历史（可选 `SystemPrompt` + `User`）；随后最多循环 `MaxModelCall`（`0` 时默认 `10`）轮，每轮从 `registry.Definitions()` 获取工具定义并调用 `model.Generate`，校验返回角色为 `assistant` 并追加到历史：若 `FinishReasonStop` 且无待执行工具调用则返回最终消息；若 `FinishReasonToolCall` 则校验单工具调用与 `ID` 非空，通过 `registry.Execute` 执行工具并校验返回值合法 JSON 后追加 `RoleTool` 消息；遇到 `FinishReasonLength` 或未知原因则立即返回对应错误。 |
+`NewAgent` 保存传入的依赖和执行参数，参数校验发生在 `Run`。每轮模型请求从当前消息历史、模型名、生成参数和工具定义组成。Registry 存在时，`Definitions()` 返回独立且按工具名排序的定义，使同一组工具在不同模式下保持相同顺序。整次运行共享 Context，正值 `Timeout` 从调用方 Context 派生期限，循环也会在发起下一次模型请求前检查取消。`MaxModelCall` 为零时采用十次的默认上限。API Key 属于组装后的 Client，执行配置只传递模型调用需要的参数。
 
-- **哨兵错误**：包内定义了 `ErrNoModel`、`ErrNilContext`、`ErrInvalidMaxModelCall`、`ErrInvalidTimeout`、`ErrModelGeneration`、`ErrInvalidModelRole`、`ErrPendingToolCalls`、`ErrMaxModelCall`、`ErrMissingToolCalls`、`ErrMultipleToolCalls`、`ErrNoToolRegistry`、`ErrToolExecution`、`ErrMissingToolCallID`、`ErrInvalidToolResult`、`ErrModelMaxLength`、`ErrUnsupportedFinishReason`，调用方可通过 `errors.Is` 精确识别。
-- **关键设计原因**：
-  - **字段命名 `MaxModelCall`（默认 `10`）**：直接限制单次 `Run` 中模型生成次数。若达到最后一次迭代（`callCnt == maxModelCall-1`）时模型仍返回 `FinishReasonToolCall`，`Run` 会直接返回 `ErrMaxModelCall` 而不执行该工具调用，避免产生外部工具调用后却没有机会再让模型生成最终回答。
-  - **单轮单工具约束**：遇到 `len(ToolCalls) > 1` 返回 `ErrMultipleToolCalls`，确保 M1 阶段严格按顺序执行工具调用。
-  - **稳定工具定义顺序**：每轮通过 `a.registry.Definitions()` 获取按名称排序的独立副本，保证重放时 `ModelRequest.Tools` 的顺序与内容确定性一致。
-  - **安全边界**：`AgentConfig` 不保存 API Key 等敏感信息，敏感凭证仅由组装层注入底层 Client。
+模型响应必须来自 `assistant`。`stop` 且没有工具调用时，该消息即为最终响应。`tool_calls` 允许一次工具调用，随后将 Assistant 消息及工具结果留在历史中。后者使用 `RoleTool`，并以 `ToolCallID` 指回对应的调用。工具结果需要是合法 JSON 才会进入历史。最后一次模型生成仍要求调用工具时，循环在执行工具前返回 `ErrMaxModelCall`，因为执行该调用之后已没有可消费结果的模型轮次。
+
+调用方可以按失败位置用 `errors.Is` 识别错误。
+
+| 位置 | 对应错误 |
+| --- | --- |
+| 运行入口 | 缺少 Model 或 Context 分别返回 `ErrNoModel`、`ErrNilContext`。负数次数和负数超时由 `ErrInvalidMaxModelCall`、`ErrInvalidTimeout` 标识。 |
+| 模型生成及响应 | 模型失败包装为 `ErrModelGeneration`，保留底层错误链。角色异常返回 `ErrInvalidModelRole`。`stop` 带调用返回 `ErrPendingToolCalls`，`length` 和未知完成原因分别返回 `ErrModelMaxLength`、`ErrUnsupportedFinishReason`。 |
+| 工具调度 | 缺少调用、多条调用、缺少 Registry 或调用 ID，分别由 `ErrMissingToolCalls`、`ErrMultipleToolCalls`、`ErrNoToolRegistry`、`ErrMissingToolCallID` 标识。用尽模型次数返回 `ErrMaxModelCall`。 |
+| 工具执行 | 执行失败包装为 `ErrToolExecution`。返回值无法作为 JSON 时，返回 `ErrInvalidToolResult`。 |
+
+各分支的检查顺序和包装行为由 `Run` 实现。 [循环及异常分支](../../internal/demoagent/agent.go)
 
 # 第三层：Model Provider 层（`provider/deepseek/`）
 
 ## 内部协议 DTO（`provider/deepseek/types.go`）
 
-包内定义了非导出的 DeepSeek 请求与响应 DTO：`deepSeekRequest`、`deepSeekThinking`、`deepSeekMessage`、`deepSeekTool`、`deepSeekFunction`、`deepSeekToolCall`、`deepSeekCallFunction`、`deepSeekResponse`、`deepSeekChoice`、`deepSeekUsage`。
-
-- **设计原因**：将厂商协议结构严格隔离在 `provider/deepseek` 内部，Agent Runner、Recording 与 Replay 只处理 `agentscope` 领域类型，避免第三方协议细节渗入录制与重放契约。
+Client 按 DeepSeek 协议收发，Adapter 负责和领域结构转换。请求侧的 `deepSeekRequest` 由 `deepSeekThinking`、`deepSeekMessage`、`deepSeekTool` 与 `deepSeekFunction` 等结构组成。请求及响应使用 `deepSeekToolCall`、`deepSeekCallFunction` 表达工具调用，响应再由 `deepSeekResponse`、`deepSeekChoice` 和 `deepSeekUsage` 保存选择和用量。把这些协议细节留在包内，可以让录制与重放共同使用 `agentscope.ModelRequest` 和 `agentscope.ModelResponse`。 [协议 DTO](../../provider/deepseek/types.go)
 
 ## Client 与 APIError（`provider/deepseek/client.go`）
 
@@ -364,10 +369,9 @@ func (c *Client) createChatCompletion(ctx context.Context, request deepSeekReque
 | `createChatCompletion` | 校验 `Client`、`ctx` 非空及非流式请求，序列化 `deepSeekRequest` 并携带 `Bearer` 认证发送 `POST /chat/completions`；以 `io.LimitReader(body, maxResponseBytes+1)` 读取响应体（超限返回 `ErrResponseTooLarge`），非 2xx 状态码及 HTTP 200 中携带非空 `error` 字段均调用 `parseAPIError` 返回 `*APIError`，否则解码为 `deepSeekResponse`。 |
 | `parseAPIError` / `redactAPIKey` | 解析响应体中的 `error` 对象（`type`、`code`、`message`），解析失败时保留状态码兜底信息并挂载 `cause = ErrInvalidResponse`；对所有提取出的文本执行 `redactAPIKey`，将 `apiKey` 替换为 `[REDACTED]`。 |
 
-- **关键设计原因**：
-  - **严格传输安全校验**：`NewClient` 拒绝空/含首尾空白的 `apiKey`，要求 `baseURL` 必须为合法 `https` URL 且无用户信息、Query 或 Fragment；同时复制 `httpClient` 并设置 `CheckRedirect` 返回 `http.ErrUseLastResponse`，防止 HTTP 重定向意外泄露 `Authorization` 头。
-  - **受限响应体读取**：默认响应上限为 `8 MiB`（`defaultResponseSize = 8 << 20`），通过 `io.LimitReader(body, limit+1)` 区分“刚好达到上限”和“超出上限（`ErrResponseTooLarge`）”。
-  - **统一错误解析与脱敏**：`createChatCompletion` 同时检查非 2xx 状态码与 HTTP 200 响应体中的 `error` 字段；`parseAPIError` 调用 `redactAPIKey` 将错误字段中可能出现的 `apiKey` 替换为 `[REDACTED]`。`APIError.ErrorCode()` 使用固定格式 `deepseek.http.<status>` 而非直接透传 Provider 原始 `Code`，保证跨版本的语义稳定性。
+目标地址、认证头和响应读取上限在同一个 Client 中检查。复制调用方的 `http.Client` 后设置重定向策略，可以让当前请求在重定向处停止，同时保留原 Client 的设置。`io.LimitReader` 多允许一个字节，让 `createChatCompletion` 在解码前就能区分正好达到上限和超限。
+
+`APIError` 同时承载两种用途。人读诊断可以看到替换过 API Key 的 Provider 字段，Recorder 则通过 `SemanticError` 取得固定的 Kind 和基于状态码的 Code。后者不随 Provider 的错误文案变化，因此更适合作为 Replay 与 Diff 的比较依据。 [Client 与 APIError](../../provider/deepseek/client.go)
 
 ## Adapter（`provider/deepseek/adapter.go`）
 
@@ -387,23 +391,15 @@ func (a *Adapter) Generate(ctx context.Context, request agentscope.ModelRequest)
 | `NewAdapter` | 校验 `client != nil` 并返回实现 `agentscope.Model` 的 `*Adapter`。 |
 | `Generate` | 依次调用 `toDeepSeekRequest` 转换请求、`client.createChatCompletion` 发起调用、`toDeepSeekResponse` 转换响应，任一步失败立即包装返回错误。 |
 | `toDeepSeekRequest` | 校验模型名、非空 `Messages` 与 `ToolChoice`，将 `System`/`User`/`Tool`/`Assistant` 消息及 `ToolDefinition` 映射为 DeepSeek DTO，固定设置 `Thinking: {Type: "disabled"}` 与 `Stream: false`，并校验工具参数均为合法 JSON 对象。 |
-| `toDeepSeekResponse` | 校验 `len(Choices) == 1`、消息角色为 `assistant`、无意外 `ToolCallID` 且 `reasoning_content` 非空时直接拒绝，映射 `FinishReason`（校验 `stop`/`length` 无挂起 `ToolCalls`、`tool_calls` 至少含一项调用），将 `function.arguments` 解析校验为 JSON 对象，并在存在 `Usage` 时映射 Token 用量。 |
+| `toDeepSeekResponse` | 要求只有一个 Assistant 选项。拒绝意外的 `ToolCallID` 和非空 `reasoning_content`。按 `FinishReason` 校验工具调用是否出现，将 `function.arguments` 校验为 JSON 对象。响应带 Usage 时映射其 Token 字段。 |
 
-- **关键设计原因**：
-  - `toDeepSeekRequest` 显式写入 `Thinking: deepSeekThinking{Type: "disabled"}` 与 `Stream: false`，并在发送前校验角色、工具字段与 JSON 对象参数合法性。
-  - `toDeepSeekResponse` 严格要求 `len(Choices) == 1`、角色为 `assistant`、拒绝未关闭的 `reasoning_content`（不静默丢弃）、保证非空 `ToolCalls` 与 `FinishReason` 一致，并将字符串形式的 `function.arguments` 校验为合法 JSON 对象，拒绝把协议异常静默降级为空响应。
+Agent 一轮只消费一条可执行的 Assistant 消息，Adapter 因此请求非流式响应并关闭 Thinking。`stop` 和 `length` 应随无待处理调用的消息返回，`tool_calls` 至少要有一个调用。Provider 侧若返回多个工具调用，协议层可以识别这条响应，随后由第二层按 demo Agent 的单工具规则处理。协议本身存在冲突时，错误在转换阶段返回，录制装饰器会像记录其他模型调用错误一样保存它。 [请求与响应转换](../../provider/deepseek/adapter.go)
 
 # 第四层：Recording 录制层（`recording/`）
 
-## 已确认的基础与验证边界
-
-以下是 Recording 的设计与当前实现。`cmd/demo` 支持 `live`、`record`（默认）和 `replay` 三种模式，其中 `record` 与 `replay` 通过 `AGENTSCOPE_MYSQL_DSN` 连接 MySQL，终端输出 Agent 最终结果与 `Run ID`。Replay 包的接口与实现见第六层。
-
 ## 总体框架与装配边界
 
-Recorder 在 Model 和 ToolExecutor 的接口边界录制调用：`RecordingModel` 装饰一个 `agentscope.Model`，`RecordingToolExecutor` 装饰一个 `ToolExecutor`。装配发生在 composition root，由集成层选择 Live、Record 或 Replay。Agent 使用 Model 和 ToolRegistry 的既有接口；Agent 与 Provider 均不依赖 recorder。工具仍按已有 Registry 规则查找，录制装饰器放在实际执行器外层。
-
-录制模式的主要调用与写入路径如下：
+录制分为 Run 和单次调用两个作用域。`RecordRun` 在语义上包住整个 `Agent.Run`，负责记下运行何时开始、以何种输出或错误结束。模型请求和工具参数在实际调用处才齐备，分别交给 `RecordingModel` 与 `RecordingToolExecutor`。两种装饰器实现原有的 Model、ToolExecutor 接口，因此组装时替换依赖即可启用录制，Agent 的调度逻辑仍留在第二层。
 
 ```mermaid
 flowchart LR
@@ -412,40 +408,29 @@ flowchart LR
     A --> T["ToolRegistry → RecordingToolExecutor"]
     M --> PM["真实 Model"]
     T --> PT["真实工具"]
-    R -->|运行开始与结束| S["InMemoryRecorder<br/>Run + 有序事件"]
+    R -->|运行开始与结束| S["Recorder<br/>Run + 有序事件"]
     M -->|调用开始与结束| S
     T -->|调用开始与结束| S
 ```
 
-Live 模式直接使用真实 Model 和工具；Replay 使用替代实现消费历史记录，不发起真实 Model 或工具调用。录制时保留的请求和结果用于 Replay 阶段交互匹配；具体匹配与校验规则见第六层（`replay/`）。内存记录随进程退出而丢失，MySQL Recorder 必须在真实调用之前确认 `Started` 已提交。
+图中的 Recorder 可以是在进程内存中保存事件的 `InMemoryRecorder`，也可以是第五层的 MySQL 实现。两种实现都要满足调用前确认 Started 的顺序。进程退出后仍需取用记录时，`cmd/demo` 的录制模式使用 MySQL。相同的事件结构随后可由 Replay 适配器读取，重放调用由历史记录提供结果。
 
 ## 调用事件与完整交互
 
-每次 Model 或 Tool 调用使用 append-only 的两条事件：
-
-1. `Started`：保存请求或参数、`CallID`、时间；确认写入后才允许调用底层实现。
-2. `Finished`：保存对应的结果或错误、相同 `CallID`、时间；确认写入后才允许把结果交给 Agent。
-
-当前实现用 `ExecutionEvent` 保存事件，并在内存 Recorder 中分配序号、检查调用 ID 配对与重复使用。Replay 层在 `NewSession` 中仍会独立检查记录结构和事件顺序；状态字段不能代替这些校验。
+`Started` 在调用前保存输入、`CallID` 和开始时间。`Finished` 在调用后保存结果或错误，并带着相同的 `CallID`。采用两条追加事件，使失败录制仍可区分完全没有记录到的调用和已经开始但缺少结果的调用。Recorder 分配事件序号并检查同一 Run 中的调用配对与 ID 重用。`NewSession` 在建立重放会话时重新核对事件顺序和结构，以免错误记录进入游标。
 
 ### 写入失败的语义
 
-采用 fail-closed：
+调用及其记录的顺序决定了失败时系统还知道什么。Started 若写入失败，装饰器直接返回，底层模型或工具还没有执行。Finished 若写入失败，底层操作可能已经产生外部效果，装饰器此时拒绝交付结果，Agent 会收到错误。Run 结束事件采用同样的交付规则，即使 Agent 已生成回答，也要等 `FinishRun` 成功后再由 `RecordRun` 返回。
 
-- `Started` 写失败时，禁止底层 Model 或工具调用，并返回记录错误。
-- `Finished` 写失败时，不向 Agent 交付底层响应或结果，终止后续执行。底层调用若已发生，其外部效果无法撤销。
-- `Agent.Run` 成功后，若 `RunFinished` 写失败，外层 Record Mode 仍返回失败，不能把该次运行作为完整记录交付 Replay。
-
-可完整记录的业务失败可以 Replay；记录不完整则拒绝。上述约束描述 Record Mode 对外的行为，不承诺每次故障后的状态更新都成功落库。
+这样，业务调用失败仍可以形成一份完整录制。数据库故障则可能留下已开始却没有结果的调用，甚至使 Run 行仍显示运行中。排查时需要同时看运行状态、录制状态和实际存在的事件。 [模型装饰器](../../recording/model.go) · [工具装饰器](../../recording/tool.go) · [运行协调](../../recording/recorder.go)
 
 ## Run 与两种状态
 
-`RunStatus` 表示 Agent Loop 的实际运行结果：`running`、`succeeded`、`failed`。录制错误若使 Agent Loop 提前终止，Run 也记为 `failed`，即使底层 Model 或工具本身没有报错。`RecordingStatus` 独立表示记录完成情况：`pending`、`complete`、`failed`。两者分别单向变化；M1 不恢复失败的记录。`pending` 只表示尚未确认完整记录，**不表示 Agent 仍在执行**。
-
-状态转换按各自维度进行：Run 从 `running` 进入 `succeeded` 或 `failed`；Recording 从 `pending` 进入 `complete` 或 `failed`，不从终态回退。Agent 的成功或业务失败若连同运行结束都已完整记录，Recording 均可为 `complete`；是否可 Replay 仍须检查记录结构与事件顺序。
+`RunStatus` 回答 Agent 最终以什么结果退出。运行从 `running` 进入 `succeeded` 或 `failed`，录制错误导致 Agent 提前退出时也可以形成失败的运行结果。`RecordingStatus` 回答历史是否已经完整持久化，从 `pending` 进入 `complete` 或 `failed`。因此 Provider 报错且所有历史都已写入时，Run 可以是 `failed`，录制却是 `complete`。`pending` 表示录制完整性尚未确认。当前状态转换从初始状态进入终态，失败录制没有恢复流程。
 
 ```go
-// recording/run.go 中已实现；持久化映射留待后续阶段。
+// Run 保存一次执行的元数据、结果和录制状态。
 type Run struct {
     ID              string
     AgentType       string
@@ -463,9 +448,9 @@ type Run struct {
 }
 ```
 
-`Error` 只记录 Agent 的业务或调用失败，`RecordingError` 记录录制失败，两者原因不同。仅有录制错误且它使 Agent Loop 提前终止时，Run 为 `failed`，`Error` 为 `nil`，录制状态也为 `failed`；业务错误与录制错误同时出现时分别写入两个错误字段。若 Agent Loop 已成功而 `RunFinished` 写失败，Record Mode 对外仍失败；故障可能阻止最终状态写入，不能承诺存储中的 Run 一定为 `failed`。
+如果只有录制错误导致循环退出，最终化会把 Run 标记为失败，并把原因放进 `RecordingError`，`Error` 仍为空。若底层调用和录制都失败，`Error` 保留独立的执行原因，两类错误可以同时写入。Run 最终化本身未能提交时，调用方收到录制错误，数据库可能仍保留此前状态。 [状态与结果最终化](../../recording/run.go)
 
-`Config` 由集成层显式构建 Agent 配置快照，Recorder 不理解具体 Agent 实现。快照不能保存 API Key、HTTP Client、DB 连接等秘密或运行时对象。M1 仅针对 demo Agent 的版本，不提前设计 Agent factory、插件机制或配置迁移。下面是示意内容，字段命名与序列化形式 在实现时核对：
+`Config` 由组装层按 Agent 的配置契约生成，Recorder 负责保存这份 JSON。示例入口的 `buildDemoAgentConfig` 同时构造运行时的 `AgentConfig` 和可序列化的 `demoAgentSnapshot`，所以重放时可以从相同字段判断这次组装是否符合历史运行。下面的示例采用当前 JSON 字段名，模型名和系统提示随配置而变。API Key、HTTP Client 和数据库连接由组装层管理。 [示例配置构造](../../cmd/demo/main.go)
 
 ```json
 {
@@ -481,7 +466,7 @@ type Run struct {
 
 ## 统一错误契约与记录错误
 
-在 `agentscope/errors.go` 定义跨边界的错误语义。具体错误仍由各模块实现，Recorder 只依赖通用接口，不导入 DeepSeek 等 Provider 包。
+实际 Go 错误可以被包装，也可能来自某个 Provider 的私有类型。持久化时只需能稳定地说明失败语义，因此 `SemanticError` 提供可序列化的分类与代码，Recorder 从错误链提取这两个值。
 
 ```go
 type ErrorKind string
@@ -495,9 +480,7 @@ type SemanticError interface {
 }
 ```
 
-这些分类已在 `agentscope/errors.go` 中定义为 `ErrorKindUnknown`、`ErrorKindCanceled`、`ErrorKindTimeout`、`ErrorKindTransport`、`ErrorKindProvider`、`ErrorKindProtocol`、`ErrorKindTool`、`ErrorKindAgent`、`ErrorKindRecording`。DeepSeek `APIError` 实现了 `SemanticError`，`ErrorKind()` 返回 `provider`，`ErrorCode()` 返回 `deepseek.http.<status>`，并有编译期接口检查。该代码不直接透传 Provider 原始 `Code` 字段。第三方错误可在集成层包装为 `SemanticError`，Recorder 不直接依赖第三方错误类型。
-
-`recording/error.go` 保存独立于 Go 错误链的记录形态：
+第一层列出了各个 `ErrorKind` 常量。例如 DeepSeek `APIError` 提供 `provider` 和 `deepseek.http.<status>`，Recorder 可以通过接口提取它们。组装层也可以为第三方错误提供相同的接口。落盘的数据由 `RecordedError` 表示。
 
 ```go
 type RecordedError struct {
@@ -509,11 +492,11 @@ type RecordedError struct {
 func RecordError(err error) *RecordedError
 ```
 
-`RecordError(nil)` 返回 `nil`。非空错误先用 `errors.As` 查找 `WriteError`，再用 `errors.Is` 判断标准 `context.Canceled` 和 `context.DeadlineExceeded`，随后查找其他 `SemanticError`（若其 `ErrorKind()` 为空则降级为 `unknown`），普通错误降级为 `unknown`。联合错误中录制失败优先用于整体错误分类；Run 快照仅在存在独立运行错误时写入 `Error`，录制错误写入 `RecordingError`。当前 `Message` 使用固定诊断文本，不保存原始 `err.Error()`；语义比较使用 `Kind` / `Code`，不依赖消息文本。集成层仍须保证自定义 `ErrorCode()` 是稳定且不含秘密的代码。`RecordedError` 不承诺无损保存原始 Go 错误链。
+`RecordError` 对 nil 返回 nil，其他错误按顺序识别 `WriteError`、标准 Context 取消和超时，再检查 `SemanticError`。这使一个由录制错误和业务错误组成的联合错误，在整体分类时优先反映录制失败。普通错误或空 Kind 归入 `unknown`，`Run.Error` 则在最终化时单独提取实际执行原因。
 
-Replay 层的 `replay.RecordedCallError` 实现了 `agentscope.SemanticError` 与 `Is`，用于恢复 `Kind`/`Code` 及标准 Context 错误语义；它不能保证任意第三方 `errors.As` 的具体类型，也不能重现实际取消发生的时机。
+`Message` 保存固定诊断文本，语义比较读取 `Kind` 与 `Code`。所以自定义 `ErrorCode()` 需要稳定且避免携带秘密。Replay 以 `RecordedCallError` 恢复相同的语义字段，并实现 `Is` 来匹配标准 Context 错误。这个表示只复现被记录的失败类型和代码。 [错误记录](../../recording/error.go) · [历史错误恢复](../../replay/error.go)
 
-## 已实现的 Recording 类型与方法
+## Recorder 的写入与读取契约
 
 ### Run 与错误
 
@@ -564,11 +547,9 @@ type Recorder interface {
 | `RecordingToolExecutor` | `Execute(ctx, arguments)` | 先写 `ToolCallStarted`，再执行工具，最后写 `ToolCallFinished`；Finished 写入失败时不交付工具结果。 |
 | `RecordRun` | `RecordRun(ctx, recorder, run, execute)` | 在 `execute` 前调用 `StartRun`，执行后调用 `FinishRun`；RunFinished 写入失败时隐藏成功输出并返回 `WriteError`。 |
 
-装饰器为每次调用生成 `CallID`，并记录开始和结束时间。底层调用返回或 `execute` 结束后，即使原 Context 已取消，也通过 `finalizeContext`（基于 `context.WithoutCancel(ctx)` 并附加 `10s` 独立超时 `defaultFinalizeTimeout`）尝试写入 `Finished` 或 `FinishRun`，防止数据库无响应时无限阻塞。`Started` 写失败则不执行底层调用；`Finished` 写失败则不向 Agent 交付结果。若底层调用与录制同时失败，用 `errors.Join` 保留两个错误，Model、工具和 `RecordRun` 均遵守此规则。调用已产生的外部副作用不会被撤销。
+每次调用由装饰器生成 `CallID`，记录进入和退出边界的时间。Context 取消本身也是要录下的执行结果，因此收尾使用 `context.WithoutCancel` 保留值，再用 `defaultFinalizeTimeout` 附加十秒期限。这让已取消的调用仍有机会写出 Finished，也限制了收尾等待。若底层执行与收尾写入同时失败，模型、工具和 `RecordRun` 都用 `errors.Join` 保存两条错误链。 [运行协调](../../recording/recorder.go)
 
-## 包位置与当前阶段
-
-当前文件位置如下：
+## 源码入口与测试
 
 ```text
 agentscope/errors.go
@@ -583,44 +564,38 @@ recording/tool.go
 replay/（见第六层）
 ```
 
-Task 1.1-A 原定的错误与 Run 类型，以及后续的事件存储和调用装饰器均已实现。Recording 测试使用 fake Model 和 fake Tool。
+录制测试利用假模型和假工具直接观测调用次数，并把 Started 或 Finished 的写入切换为失败。这样可以分别核对底层操作是否发生、结果是否交付，以及联合错误中是否保留了两个原因。 [录制测试](../../recording/recording_test.go)
 
 # 第五层：持久化存储层（`internal/storage/mysql/` & `migrations/`）
 
-MySQL Recorder 位于 `internal/storage/mysql`，沿用上文的 `Recorder`、`Run` 和 `ExecutionEvent` 契约。`NewRecorder(*sql.DB)` 接收由调用方管理的连接池，`Snapshot(ctx, runID)` 在同一数据库快照内按序读取 Run 和事件，并校验首尾边界、序号、载荷和调用配对。完整录制必须有成对的调用事件。未完成或失败的录制保留原来的状态，供人工检查。
+MySQL Recorder 要保证 Run 行与其事件描述的是同一次写入状态。写入端以 Run 行锁分配序号并提交关联更新，读取端用一次只读事务取得 Run 及事件，再校验它们是否一致。存储实现仍使用第四层的 `Recorder`、`Run` 和 `ExecutionEvent`。数据库连接池由组装层提供，Recorder 可以供 Agent 录制，也可以作为已有记录的读取端。 [Run 存储](../../internal/storage/mysql/run_store.go) · [快照读取](../../internal/storage/mysql/snapshot.go)
 
 ## Run 与事件的存储
 
-MySQL 将 Run 元数据和执行事件分别存入 `runs`、`execution_events`。`runs` 保存 Run 的状态及结果；`execution_events` 保存同一 Run 中按 `sequence` 排序的执行事实。事件采用 append-only：写入后不更新、覆盖或删除既有事件来修正历史。
+`runs` 保存运行元数据、两类状态、结果以及最后一次确认的事件序号。`execution_events` 用追加写入保存各个执行事实，查询可以根据 `run_id` 和 `sequence` 还原一次执行。`event_id`、`run_id`、`sequence`、`kind`、`call_id`、`at` 以关系型列保存，便于排序、关联和校验。每种调用的专用内容保存在 `payload`，因此模型和工具事件可以共用同一张表。
 
-`execution_events` 的公共字段使用关系型列，包括 `event_id`、`run_id`、`sequence`、`kind`、`call_id` 和 `at`。模型请求与响应、工具参数与结果、运行输出或错误等事件特有 Payload 使用 MySQL JSON 列保存。公共字段可直接用于关联、排序及约束；JSON 保存不同事件类型的内容，不要求为每种事件另建一张表。
-
-写入时同时保存序列化后的 `payload_bytes`，读取和重试核实使用这些字节，避免 MySQL 的 JSON 规范化改变原始数字等内容。时间统一保存为 UTC，精度为微秒。追加和最终化使用 Run 行锁串行分配 `sequence`。
-
-两项唯一约束承担不同职责：
+MySQL 的 JSON 列会规范化值。`payload_bytes` 保存序列化后的原始字节，让 Replay 读取数字字面量，也让写入确认检查提交前后是否为同一份载荷。公共时间按 UTC 微秒存储，序号仍然是决定事件顺序的字段。表的两个唯一键分别约束事件身份和 Run 内的位置。
 
 ```sql
 UNIQUE KEY uq_event_id (event_id),
 UNIQUE KEY uq_run_sequence (run_id, sequence)
 ```
 
-`event_id` 标识一次逻辑事件写入；`(run_id, sequence)` 保证同一个 Run 的顺序位置只有一条事件。两者均不能代替对事件内容的核实。
+同一个 `event_id` 可以用于识别一次调用内部的重试，`(run_id, sequence)` 则防止两次写入占据同一个历史位置。命中任一约束后，仍需对照完整事件内容。 [初始表结构](../../migrations/001_recording.up.sql)
 
 ### 写入与事务边界
 
-`Append` 写入的事件逐条独立提交，不为整个 Run 保持长事务。`Started` 事件必须确认写入后才执行底层 Model 或工具；`Finished` 事件必须确认写入后才向 Agent 交付结果。这与上文的 fail-closed 行为一致。
+事务围绕一次可核实的变更划分。`StartRun` 一起插入 Run 和第一个事件。`Append` 先锁定 Run，确认录制可追加并分配序号，再把事件与 `last_sequence` 一并提交。每次调用之间释放事务，模型和工具的执行时间因此不会占用数据库行锁。
 
-Run 最终化是例外：`FinishRun` 在一个短事务中同时更新 `runs` 的最终状态并写入 `RunFinished`。两项操作一起提交或一起回滚，避免最终状态与结束事件不一致。若无法确认最终化已成功，不能把该 Run 作为完整录制交付 Replay；存储中的状态也不能仅凭调用方收到的错误推断。
+`FinishRun` 在同一事务内判定是否还有未闭合调用、写入最终 Run 并追加结束事件。读者会用最终状态及输出核对结束事件，所以两份数据必须一起提交。客户端若在提交时断开，确认流程会查回这次写入的结束事件，再判断终态是否已经与事件一同持久化。 [Run 最终化](../../internal/storage/mysql/run_store.go) · [事件写入](../../internal/storage/mysql/event_store.go)
 
 ### 单次调用内部重试与提交确认
 
-当前采用方案 A：MySQL Recorder 只在**同一次调用（`StartRun`、`Append`、`FinishRun`）内部**处理网络错误重试。每次调用在首次写入前确定 `event_id`、`sequence`，并将要写入的事件数据序列化固定。后续重试复用同一组值，不重新生成 ID、分配序号或序列化事件。
-
-网络错误可能发生在 MySQL 已提交、但确认响应尚未到达 Recorder 时。此时不能只根据网络错误断言写入失败。重新连通数据库后，需要通过 `verifyEvent` 核实既有记录；若重试次数耗尽或仍无法核实结果，返回包含 `ErrUnconfirmed` 的错误，不把结果不确定的写入当作成功。
+方法调用内部的每次尝试都应该指向同一次逻辑写入。网络错误既可能发生在提交前，也可能发生在提交后、客户端收到应答以前。首次得到固化事件后，后续尝试因此沿用 `event_id`、`sequence` 和载荷字节。若核实到相同事件，即可确认本次写入已经完成。若有待确认的写入却始终核实不到，返回值保留 `ErrUnconfirmed`，让调用方知道提交结果仍未确定。
 
 ### 唯一键冲突与幂等性
 
-发生唯一键冲突时，读取既有事件并比较 `event_id`、`run_id`、`sequence` 及完整事件内容。只有确认它与本次固定的写入数据完全一致，才能认定为同一次写入已经成功。冲突处理不能只看 MySQL 的 Duplicate Key 错误，也不能覆盖原事件。
+MySQL 的重复键错误本身只说明某项约束已经命中。`verifyEvent` 根据两项约束找出已有记录，再比较身份、位置、调用属性和载荷。以下结果分别代表可确认成功、真实冲突和仍待确认的写入。
 
 | 情况 | 处理 |
 | --- | --- |
@@ -630,18 +605,15 @@ Run 最终化是例外：`FinishRun` 在一个短事务中同时更新 `runs` �
 | `event_id` 不同，但 `(run_id, sequence)` 相同 | 返回顺序位置冲突。 |
 | 提交结果不确定，且暂时无法读取核实 | 保留不确定性并返回错误，不报告成功。 |
 
-### 当前范围与后续扩展
+### 独立调用之间的重试边界
 
-方案 A 不支持跨 `Append` 调用重试。一次调用返回错误后，调用方再次调用 `Append`，不能保证复用此前的 `event_id`，因此不能把它视为对原逻辑事件的安全重试。当前不为此修改 `ExecutionEvent` 或 `Recorder` 公开接口。
-
-未来确需跨调用重试时，需要让多次调用共享稳定的 `event_id` 和原始 `sequence`，再决定由事件类型还是 Recorder 接口承载该契约。跨进程恢复还需要有持久化来源保存原事件及其标识，不属于当前设计范围。
+单次 `Append` 返回后，固化事件也随该次调用结束。再次传入同一个 `ExecutionEvent` 会建立新的写入上下文。`ErrUnconfirmed` 因此需要结合已存的 Run 与事件追查。若后续要支持跨调用或跨进程恢复，需要为原逻辑写入保存能跨尝试复用的事件身份和原序号。该持久化契约仍待设计。 [事件写入与核实](../../internal/storage/mysql/event_store.go)
 
 ### 运行与验证
 
-1. 准备 MySQL 8.0 数据库并在环境变量或项目根目录 `.env` 中设置 `AGENTSCOPE_MYSQL_DSN`，格式如 `user:password@tcp(127.0.0.1:3306)/agentscope`。
-2. 从项目根目录运行 `go run ./cmd/demo`（默认 `-mode=record`）时会自动调用 `mysql.MigrateUp`（基于 `golang-migrate` 与内嵌 `migrations/*.up.sql`），通过 `schema_migrations` 表管理版本并应用未执行的迁移；回滚可使用 `mysql.MigrateDown` 执行对应的 `*.down.sql`。录制结束输出 `Run ID`（即使 Agent 运行失败，只要已建档也会输出 `Run ID`），随后可通过 `go run ./cmd/demo -mode=replay -run-id=<RunID>` 只读读取并严格重放。
+`cmd/demo -mode=record` 从环境变量或项目根目录的 `.env` 读取 `AGENTSCOPE_MYSQL_DSN`，连接 MySQL 8.0 后通过 `MigrateUp` 应用内嵌迁移。`golang-migrate` 使用 `schema_migrations` 管理版本，对应回滚入口为 `MigrateDown`。Run 成功建档后输出的 ID 可传给 `go run ./cmd/demo -mode=replay -run-id=<RunID>`，重放时按只读路径取回历史。
 
-MySQL 集成测试使用 `AGENTSCOPE_MYSQL_TEST_DSN` 指向一个空的测试数据库。执行 `go test -count=1 ./internal/storage/mysql` 可验证版本化迁移（含幂等与回滚）、持久化读取、写入确认丢失、冲突和最终化回滚。
+`go test -count=1 ./internal/storage/mysql` 包含迁移、持久化读取、冲突和最终化边界的测试。其中真实 MySQL 用例由 `AGENTSCOPE_MYSQL_TEST_DSN` 启用，并要求专用的空测试库。 [迁移入口](../../internal/storage/mysql/migrate.go) · [存储测试](../../internal/storage/mysql/recorder_test.go)
 
 
 ## 已实现的 MySQL 持久化类型与方法
@@ -656,7 +628,7 @@ var (
 )
 ```
 
-三个包级错误用于区分唯一键冲突的具体原因。调用方可用 `errors.Is` 识别：
+调用方可用 `errors.Is` 区分已确认的冲突与仍未确定的提交结果。
 
 | 错误 | 触发条件 |
 | --- | --- |
@@ -720,13 +692,7 @@ type storedEvent struct {
 func packEvent(event recording.ExecutionEvent) (*storedEvent, error)
 ```
 
-将 `ExecutionEvent` 转换为 `storedEvent`。处理步骤：
-
-1. 调用 `event.Validate()` 校验必需载荷与互斥字段。
-2. 检查 `CallID` 长度不超过 255 字节（对应 `VARBINARY(255)`）。
-3. 将载荷子集序列化为 JSON。
-4. 由 `crypto/rand` 生成 16 字节 `event_id`。
-5. 将时间截断为 UTC 微秒精度并格式化。
+`packEvent` 先调用 `ExecutionEvent.Validate`，再检查 `CallID` 是否能放入 255 字节的列。载荷序列化成功后生成 16 字节随机 ID，并把时间转换成 UTC 微秒。得到的 `storedEvent` 已经具备写入和后续核实所需的全部字段。
 
 #### storedEvent.insert
 
@@ -743,7 +709,7 @@ func (e *storedEvent) insert(ctx context.Context, tx *sql.Tx) error
 | `StartRun` | `(ctx, run) error` | 预先固化 `StartedAt` 与 `run_started` 事件，通过 `writeConfirmed` 在单事务中插入 `runs` 行（状态 `running`/`pending`，`last_sequence = 1`）和 `run_started` 事件。校验 Run ID 长度 ≤ 255、AgentType/AgentVersion 非空且无首尾空格、Config 合法 JSON；零值 `StartedAt` 使用当前时间。 |
 | `Append` | `(ctx, event) error` | 通过 `writeConfirmed` 写入一条调用边界事件；最终失败后调用 `markFailed`。 |
 | `FinishRun` | `(ctx, runID, output, runErr) error` | 通过 `writeConfirmed` 在单事务中加锁读取 Run、查询未闭合调用、固化 `FinalizeRun` 终态与 `run_finished` 事件并提交。失败时不调用 `markFailed`；确认提交后若 `RecordingStatus == RecordingFailed`，仍返回 `WriteError{Stage: "incomplete"}`。 |
-| `Snapshot` | `(ctx, runID) (Run, []ExecutionEvent, error)` | 在只读 `REPEATABLE READ` 事务中按序读取 Run 和全部事件，校验后返回独立副本。 |
+| `Snapshot` | `(ctx, runID) (recording.Snapshot, error)` | 在只读 `REPEATABLE READ` 事务中按序读取 Run 和全部事件，校验后返回快照。 |
 
 #### 共享确认重试流程（`writeConfirmed`）
 
@@ -751,7 +717,7 @@ func (e *storedEvent) insert(ctx context.Context, tx *sql.Tx) error
 func (r *Recorder) writeConfirmed(ctx context.Context, attempt func() (*storedEvent, error)) error
 ```
 
-`StartRun`、`Append` 和 `FinishRun` 共用 `writeConfirmed` 执行最多 3 次写入尝试与提交确认：
+`StartRun`、`Append` 和 `FinishRun` 共用 `writeConfirmed`，每次调用最多尝试三次。命中可能已经提交的分支时，会核实已固化事件。
 
 ```text
 writeConfirmed(ctx, attempt)
@@ -762,8 +728,8 @@ writeConfirmed(ctx, attempt)
     │   │   └─ verifyEvent(ctx, fixed)
     │   │       ├─ 找到且完全一致 → 返回 nil（确认已提交）
     │   │       ├─ ErrEventConflict / ErrSequenceConflict → 中止并返回冲突错误
-    │   │       └─ 未找到或核实出错 → 累积 ErrUnconfirmed，网络错误时继续重试
-    │   └─ 非网络错误或 Context 已取消 → 中止
+    │   │       └─ 未找到或核实出错 → 记录 ErrUnconfirmed
+    │   └─ 写入或核实遇到可重试网络错误，且 Context 有效 → 再试
     └─ 返回错误（Append 额外调用 markFailed）
 ```
 
@@ -818,7 +784,7 @@ func (r *Recorder) verifyEvent(ctx context.Context, event *storedEvent) (bool, e
 func (r *Recorder) markFailed(ctx context.Context, runID string, cause error) error
 ```
 
-在 `Append` 最终失败后，使用独立的带 2 秒超时的 Context（`context.WithoutCancel` + `context.WithTimeout`），尝试将 `runs.recording_status` 更新为 `failed`。仅在 `recording_status = 'pending'` 且 `finished_at IS NULL` 时生效；`recording_error` 使用 `COALESCE` 保留既有错误，不覆盖先前记录的失败原因。
+`Append` 用去除原取消信号并另设两秒期限的 Context 调用 `markFailed`。条件更新只作用于仍为 `pending` 且尚未结束的 Run，以免改变已经最终化的记录。`COALESCE` 保留已有录制原因。如果标记操作也失败，`Append` 用 `errors.Join` 把该错误与原写入错误一同返回。
 
 #### Snapshot 读取与校验
 
@@ -838,20 +804,7 @@ func readEvents(ctx context.Context, tx *sql.Tx, runID string) ([]recording.Exec
 func (s Snapshot) Validate() error // 位于 recording/snapshot.go
 ```
 
-校验快照的完整性与一致性：
-
-| 校验项 | 规则 |
-| --- | --- |
-| 事件数量 | `uint64(len(events)) == run.LastSequence`，且非空。 |
-| 首事件 | 必须为 `run_started`，时间与 `run.StartedAt` 一致。 |
-| 未完成 Run | `Status` 为 `running`；末尾事件不是 `run_finished`；`RecordingStatus` 不为 `complete`。 |
-| 已完成 Run | `Status` 不为 `running`；`RecordingStatus` 不为 `pending`；末尾事件为 `run_finished` 且时间与 `run.FinishedAt` 一致；末尾事件的 `Output` 和 `Error` 与 Run 快照一致。 |
-| 序号连续 | 每条事件的 `Sequence == i + 1` 且 `RunID == run.ID`。 |
-| 事件载荷 | 每条事件通过 `Validate()` 校验。 |
-| 调用配对 | `run_started` 只能在首位；`run_finished` 只能在末位；Started/Finished 通过 `matchesStart` 配对；不允许重用 `CallID`。 |
-| 完整录制 | `RecordingComplete` 时不允许有未闭合的调用（`pending == 0`）。 |
-
-未完成或失败的录制保留原始状态返回，供人工检查；但完整性校验不通过时返回错误。
+`LastSequence` 对账属于 MySQL 读取实现，读取层完成该检查后，再由 `Snapshot.Validate` 验证领域结构。共享校验的完整规则见第八层。结构有效的失败或未完成录制仍会原样返回，供 Inspect 和 Diff 使用。 [MySQL 读取](../../internal/storage/mysql/snapshot.go) · [领域校验](../../recording/snapshot.go)
 
 ### 网络错误与唯一键冲突判定
 
@@ -906,7 +859,7 @@ migrations/002_run_query.down.sql        — 002 删除 Run 列表索引
 
 # 第六层：Replay 重放层（`replay/`）
 
-> **当前实现范围**：Replay 包已提供会话、匹配、运行协调、模型与工具适配器、Tripwire 及文件快照入口。M1 装配规则见 [M1设计草案.md](./M1设计草案.md)，M2 文件契约见 [M2设计草案.md](./M2设计草案.md)。
+严格重放要核对的是当前 Agent 发出的调用能否逐个对应历史事件。`OpenSession` 或 `OpenFileSession` 先取得可重放的记录。随后 `ReplayModel`、`ReplayToolExecutor` 共享会话游标，每收到一条请求就匹配下一对历史事件。输入、配置、运行结果和事件耗尽由 `ReplayRun` 统一核验。 [M1 装配设计](./M1设计草案.md) · [M2 文件契约](./M2设计草案.md)
 
 ### 错误模型（`replay/error.go`）
 
@@ -958,9 +911,7 @@ func (e *RecordedCallError) Is(target error) bool
 | `RecordedCallError.ErrorKind` / `ErrorCode` | 实现 `agentscope.SemanticError`，分别返回 `Recorded.Kind` 与 `Recorded.Code`。 |
 | `RecordedCallError.Is` | 当 `Recorded.Kind == ErrorKindCanceled` 时匹配 `context.Canceled`，当 `ErrorKindTimeout` 时匹配 `context.DeadlineExceeded`。 |
 
-- **设计原因**：
-  - **双层错误隔离**：`ReplayError` 表示重放基础设施或契约失败（如录制损坏、请求偏离、记录未耗尽），携带 `RunID`、`Sequence` 与 `Mismatch` 以便精确定位首个偏离点；`RecordedCallError` 则用于向被重放的 Agent 忠实返回历史调用错误。
-  - **语义恢复而非类型还原**：`RecordedCallError` 实现 `agentscope.SemanticError` 保留 `Kind`/`Code`，并通过 `Is` 恢复 `context.Canceled`（对应 `ErrorKindCanceled`）和 `context.DeadlineExceeded`（对应 `ErrorKindTimeout`），不依赖第三方具体 Go 错误类型（如 `*deepseek.APIError`）。
+重放中的错误分属于两个调用方。运行协调层接收 `ReplayError`，根据 Run ID、Sequence 和可用的字段差异追查哪项重放契约失败。Agent 接收 `RecordedCallError`，继续沿它处理模型或工具错误的原路径执行。曾经发生过的取消和超时也能用 `errors.Is` 识别，因此历史失败可以得到与成功结果同样严格的核验。 [重放错误类型](../../replay/error.go)
 
 ### 会话与事件游标（`replay/session.go`）
 
@@ -989,7 +940,7 @@ func (s *Session) VerifyExhausted() error
 | 方法/函数 | 职责与实现说明 |
 | --- | --- |
 | `OpenSession` | 校验 `ctx`、`reader` 与非空无首尾空格 `runID`，检查 `ctx.Err()` 后调用 `reader.Snapshot(ctx, runID)`；识别读取层的 `ErrInvalidRecording`，确认返回的 `snapshot.Run.ID == runID` 并交由 `NewSession(snapshot.Run, snapshot.Events)` 构造。 |
-| `NewSession` | 纯内存校验并构造会话：检查 `RecordingComplete`、`RecordingError == nil`、首尾边界事件（`EventRunStarted`/`EventRunFinished` 时间与结果一致）、`Sequence == i+1`、每条事件 `Validate()`、相邻 `Started`/`Finished` 配对与 `CallID` 去重，随后深拷贝 `Run` 与全部事件载荷。 |
+| `NewSession` | 在内存中核对 `RecordingComplete`、`RecordingError == nil` 和 `LastSequence == len(events)`。随后验证首尾事件的时间与结果、事件所属 Run、连续的 Sequence 和各事件载荷，并要求中间调用由相邻的 Started/Finished 配成一对且 CallID 不重复。全部通过后才复制 Run 和事件来构造会话。 |
 | `Run` | 返回 `s.run` 的深拷贝副本，防止外部修改会话元数据。 |
 | `NextEvent` | 只读返回 `events[cursor]` 的深拷贝副本，不推进游标；游标已耗尽时返回 `ErrKindUnexpectedCall`。 |
 | `NextCallFinished` | 校验当前游标处为 `callID` 对应的 `Started` 事件且下一条为配对的 `Finished` 事件，只读返回 `Finished` 副本，不推进游标。 |
@@ -998,14 +949,7 @@ func (s *Session) VerifyExhausted() error
 | `ConsumeRunFinished` | 确认当前事件为 `EventRunFinished`（若不是则转交 `VerifyExhausted` 报告剩余事件），将 `cursor` 推进 `1`。 |
 | `VerifyExhausted` | 检查 `cursor == len(events)`；若有未消费事件，返回 `ErrKindUnconsumedEvents`，指明剩余数量与下一条事件的 `Sequence` 和 `Kind`。 |
 
-- **核心行为**：
-  - `OpenSession` 检查 `ctx`、`reader` 与 `runID` 后调用 `reader.Snapshot`，并确认返回的 `snapshot.Run.ID == runID` 后交由 `NewSession` 构造。
-  - `NewSession` 独立校验 `RecordingComplete`、`RecordingError == nil`、首尾边界（`EventRunStarted`/`EventRunFinished` 时间与结果）、`Sequence` 连续性、每条事件的 `Validate()`、中间调用的相邻 `Started`/`Finished` 配对与 `CallID` 去重，并通过 `cloneRun` / `cloneEvent` 深拷贝全部可变载荷。
-  - `NextEvent()` 与 `NextCallFinished(callID)` 只读返回事件副本而不推进游标；`ConsumeCall(callID)` 在校验匹配后将 `cursor` 推进 2；`ConsumeRunStarted()` / `ConsumeRunFinished()` 分别消费首尾边界事件；`VerifyExhausted()` 确认 `cursor == len(events)`。
-- **关键设计原因**：
-  - **保留原始事件序列而非折叠为 Call**：使 `run_started`、`run_finished` 与模型/工具调用事件遵循统一的游标消费语义，避免漏检边界事件。
-  - **探测与消费分离**：`NextEvent` 只读不推进，确保请求匹配失败时游标停在首个偏离点，`VerifyExhausted` 也能准确报告剩余事件位置。
-  - **M1 单流简化**：不预设 `sync.Mutex` 或 `firstErr` 状态，由 `ReplayRun` 负责保留首个偏离错误。
+`Session` 保留原始事件序列和当前位置，使 Run 边界也能纳入耗尽检查。事件以及可变载荷在构造时复制，探测接口返回副本。只有输入匹配并确认对应 Finished 后，`ConsumeCall` 才推进两个位置。这样的顺序使一次偏离仍可定位到未被消费的 Started。Run 的开始、结束各消费一个位置，由协调层负责调用。 [会话及游标](../../replay/session.go) · [运行协调](../../replay/runner.go)
 
 ### 请求匹配与安全摘要（`replay/matcher.go`）
 
@@ -1027,14 +971,11 @@ func MatchToolCall(runID string, sequence uint64, expectedName string, expectedA
 | --- | --- |
 | `MatchModelRequest` | 按 `Model` → `Parameters`（`Temperature`/`TopP`/`MaxTokens`/`ToolChoice`）→ `Tools`（`Name`/`Description`/`Parameters`）→ `Messages`（`Role`/`Content`/`ToolCallID`/`ToolCalls`）顺序逐项比对，发现首个差异时填充 `RunID`、`Sequence`、`CallKind: "model"` 并返回 `*Mismatch`。 |
 | `MatchToolCall` | 先比对 `ToolName`，再以 JSON 语义比较 `Arguments`，发现差异时填充 `RunID`、`Sequence`、`CallKind: "tool"` 并返回 `*Mismatch`。 |
-| `decodeJSON` / `matchJSON` | 对可选 JSON 字段区分未设置与非法 JSON；通过 `json.NewDecoder` + `UseNumber()` 解码后用 `reflect.DeepEqual` 比较语义相等，并生成仅含根类型/字段数/元素数的安全摘要。 |
+| `decodeJSON` / `matchJSON` | 调用 `internal/jsonvalue.Parse`、`Equal` 和 `Summary`，区分可选字段缺省、显式 `null` 和非法 JSON，并在首处不匹配时返回安全摘要。 |
 
-- **核心行为**：
-  - `MatchModelRequest` 按 `Model` → `Parameters`（`Temperature`、`TopP`、`MaxTokens`、`ToolChoice`）→ `Tools`（`Name`、`Description`、`Parameters`）→ `Messages`（`Role`、`Content`、`ToolCallID`、`ToolCalls`）顺序逐项比对，返回首个差异。
-  - `MatchToolCall` 先比对 `ToolName`，再比对 `Arguments`。
-- **关键设计原因**：
-  - **JSON 语义比较（`UseNumber`）**：`decodeJSON` 使用 `json.NewDecoder` 开启 `UseNumber()` 解析后以 `reflect.DeepEqual` 比较，既忽略对象键序与空白差异，又保留数字原文精度（区分 `1` 与 `1.0` 且不因浮点转换丢失大整数精度）。
-  - **安全脱敏摘要**：`stringSummary` 与 `decodeJSON` 仅生成字符串字节长度、JSON 字段数/元素数或根类型等摘要，不在 `Mismatch.Expected`/`Actual` 中暴露原始文本、JSON 键名或载荷值，防止敏感信息进入错误输出。
+Replay 按固定顺序查找首个不匹配字段，便于将当前调用精确定位到历史请求。M2.2 抽取了 JSON 解析、相等判断与摘要函数，匹配器继续使用 `UseNumber` 保存字面量。对象键序和格式空白不影响相等，数组顺序以及 `1`、`1.0` 这样的数字字面量仍须一致，大整数也无需转换成浮点值。
+
+`Mismatch` 给调用方的是字段位置及两侧的安全摘要。即使原 JSON 键本身包含业务信息，日志仍只会看到固定路径及值的根类型、长度或项数。 [Replay Matcher](../../replay/matcher.go) · [共享 JSON 工具](../../internal/jsonvalue/value.go)
 
 ### 模型与工具适配器（`replay/model.go` & `replay/tool.go`）
 
@@ -1066,9 +1007,7 @@ func (t *ReplayToolExecutor) Execute(ctx context.Context, arguments json.RawMess
 | `NewReplayToolExecutor` | 校验 `session != nil` 且 `name` 非空无首尾空格，返回实现 `agentscope.ToolExecutor` 的 `*ReplayToolExecutor`。 |
 | `ReplayToolExecutor.Execute` | 检查 `t != nil`，通过 `session.nextCallStarted(ctx, EventToolCallStarted)` 探测下一条预期工具开始事件；调用 `MatchToolCall` 比对 `ToolName` 与 `Arguments`；匹配后通过 `session.consumeCallResult(ctx, started.CallID)` 消费事件对并返回 `finished.ToolOutput` 或 `*RecordedCallError`。 |
 
-- **关键设计原因**：
-  - **共用内部探测与消费流程**：`ReplayModel` 与 `ReplayToolExecutor` 共同复用 `Session` 内部的 `nextCallStarted`（校验 `session`/`ctx`、检查预期事件类型并区分 `call_kind` 不匹配与游标耗尽）和 `consumeCallResult`（读取 `Finished` 副本、推进游标并还原 `RecordedCallError`），避免在两个适配器中重复相同的游标与错误边界逻辑。
-  - **偏离不推进游标**：`MatchModelRequest` / `MatchToolCall` 在 `consumeCallResult` 之前执行，确保请求偏离时游标停留在首个出错事件，便于后续定位。
+模型与工具都从 `nextCallStarted` 取得下一条历史调用，因而能统一处理游标耗尽、Context 取消或调用种类不符。两者只在具体字段匹配上有所区别。匹配成功才调用 `consumeCallResult`，随后同一个实现负责消费事件、取出 Finished 和还原已录下的错误。如果模型原本应生成，但 Agent 提前发起工具调用，这个共用边界会在当前 Sequence 报出调用种类偏离。
 
 ### 生命周期协调（`replay/runner.go`）
 
@@ -1094,16 +1033,9 @@ func ReplayRun(
 | `ReplayRun` | 负责一次重放的完整生命周期：校验参数与 `ctx.Err()` → 比对 `input` 与 `compareConfig` → `ConsumeRunStarted()` → 执行 `execute(ctx)` → 若返回 `*ReplayError` 则立即透传首个偏离 → `verifyOutcome` → `ConsumeRunFinished()` 与 `VerifyExhausted()` → 返回 `ReplayResult` 与 `nil`。 |
 | `verifyOutcome` | 按历史 `Run.Status` 校验最终结果：`RunSucceeded` 要求 `agentErr == nil` 且 `output` 与 `*run.Output` 语义一致；`RunFailed` 要求 `recording.RecordError(agentErr)` 的 `Kind` 与 `Code` 与 `run.Error` 一致。 |
 
-- **核心行为**：
-  1. 校验 `ctx`、`session`、`execute` 与 `ctx.Err()`。
-  2. 比对 `input == run.Input`，并调用 `compareConfig(run.Config)` 校验配置语义一致性（不允许 `compareConfig` 为 `nil`）。
-  3. 调用 `session.ConsumeRunStarted()` 后执行 `execute(ctx)`。
-  4. 若 `agentErr` 可通过 `errors.As` 解出 `*ReplayError`，直接返回该首个偏离错误。
-  5. 调用 `verifyOutcome` 比对最终结果（`RunSucceeded` 比对 `Output`；`RunFailed` 通过 `recording.RecordError(agentErr)` 比对 `Kind` 与 `Code`）。
-  6. 调用 `session.ConsumeRunFinished()` 与 `session.VerifyExhausted()`，全部通过后返回 `ReplayResult{Output: output, AgentErr: agentErr}, nil`。
-- **关键设计原因**：
-  - **保留首个偏离**：`execute` 返回 `*ReplayError` 时立即短路返回，避免后续的 `verifyOutcome` 或 `VerifyExhausted()` 用次生错误覆盖最初的偏离位置。
-  - **区分 Replay 成败与历史 Agent 失败**：只要历史 `RunFailed` 的语义错误（`Kind`/`Code`）被忠实重现且事件全部耗尽，`ReplayRun` 返回 `err == nil`，并通过 `ReplayResult.AgentErr` 保留被重放的业务错误。
+`ConfigComparer` 由调用方提供，因为运行配置的含义属于具体 Agent。协调层参数校验通过后，先直接比较输入，再调用 `compareConfig`。这样，输入或配置走偏时，游标仍在 Run 的开始位置。
+
+调用 `execute` 后若能从错误链取出 `*ReplayError`，立即返回该错误，以免最终结果校验掩盖原来的偏离。对于普通执行错误，`verifyOutcome` 按历史状态核对输出或 Kind、Code，再要求结束事件被正常消费且游标耗尽。如果成功重现了一次历史失败，`ReplayRun` 返回的外层错误为 nil，历史执行错误留在 `ReplayResult.AgentErr`。
 
 ### 真实入口阻断（`replay/tripwire.go`）
 
@@ -1131,9 +1063,7 @@ func (t *TripwireToolExecutor) Execute(ctx context.Context, arguments json.RawMe
 | `TripwireToolExecutor.Execute` | 立即返回 `*ReplayError{Kind: ErrKindTripwire}`（附带工具名诊断），阻断对真实工具逻辑的调用。 |
 | `tripwireError` | 构造带可选目标名称的 `*ReplayError{Kind: ErrKindTripwire}`；`RoundTrip` 与 `Execute` 均安全处理 `nil` 接收者与空 `Target`/`Name`。 |
 
-- **关键设计原因**：
-  - **传输层守卫优于仅包一层接口**：`TripwireRoundTripper` 直接注入 `deepseek.Client` 的 `*http.Client`，即便代码绕过 `ReplayModel` 直接调用 `deepseek.Adapter` 或 `deepseek.Client`，也会在发送任何 HTTP 请求前被阻断。
-  - **不泄露敏感载荷**：阻断时直接关闭而不读取 `req.Body`，错误信息中仅包含静态目标名，避免将请求体中的业务数据或凭证带入诊断日志。
+Tripwire 放在真实调用的入口，能把组装错误暴露在外部操作发生之前。即使代码误用 DeepSeek Adapter，只要 Client 接收的是 Tripwire transport，HTTP 请求就会在发出前失败。守卫遵守 RoundTripper 对请求体的关闭要求，诊断只使用配置好的目标名。工具侧以相同方式在调用真实工具逻辑之前返回 `ErrKindTripwire`。 [守卫实现](../../replay/tripwire.go)
 
 ### 文件 Replay 入口（`replay/file.go`）
 
@@ -1145,7 +1075,7 @@ type SnapshotLoader interface {
 func OpenFileSession(ctx context.Context, loader SnapshotLoader, src io.Reader) (*Session, error)
 ```
 
-`OpenFileSession` 从已打开的 `io.Reader` 加载文件，先检查 `LoadedSnapshot.Format == snapshotfile.ReplaySnapshot`，再调用 `NewSession` 验证录制完成状态和相邻调用。Diagnostic Export 即使通过文件与领域校验，也会在格式检查处拒绝；文件路径的打开与关闭由调用方负责。
+调用方持有 `io.Reader` 并负责打开和关闭文件。`OpenFileSession` 要求 Context、Loader、Reader 都存在，加载错误直接传回。加载成功后检查格式，再把 Run 和事件交给与存储来源共用的 `NewSession`。Diagnostic Export 有独立的来源格式，以免已脱敏或截断的值被作为重放输入。 [文件会话](../../replay/file.go)
 
 ### 包位置
 
@@ -1163,13 +1093,15 @@ replay/file.go — SnapshotLoader、OpenFileSession；只接受 Replay Snapshot
 
 # 第七层：示例入口与工具（`cmd/demo/` & `internal/demotools/`）
 
+`cmd/demo` 提供可实际运行的装配示例。默认录制模式把模型名、系统提示和执行参数编码成 `demoAgentSnapshot`，作为 Run 配置写入数据库。之后用同一配置路径构造 Replay Agent，先比较历史配置，再匹配模型与工具调用。实际与历史之间的差别可以在进入 Agent 循环前或首次异常调用处被发现。 [示例入口](../../cmd/demo/main.go) · [重放协调](../../replay/runner.go)
+
 ### 示例工具（`internal/demotools/product.go`）
 
 ```go
 func ProductTools() []agentscope.RegisteredTool
 ```
 
-提供本地静态商品目录（`P1001`、`P1002`）的两个只读工具：`get_product_info`（返回商品名称、价格、币种）和 `get_inventory`（返回可用库存数量）。入参经 `json.NewDecoder` + `DisallowUnknownFields()` 校验为单一 JSON 对象且拒绝空白/未知 `product_id`。
+`ProductTools` 为每次组装返回新的工具定义和执行器。两种工具从相同的静态目录读取 `P1001`、`P1002`，`get_product_info` 返回名称、价格与币种，`get_inventory` 返回可用数量，结果都携带商品 ID。它们共享参数校验，要求单个 JSON 对象、符合工具定义的字段和已知的非空 `product_id`。工具结果能直接作为下一轮 Agent 请求里的工具消息。 [商品工具](../../internal/demotools/product.go)
 
 ### 三模式入口与配置（`cmd/demo/main.go`）
 
@@ -1208,19 +1140,21 @@ type demoAgentSnapshot struct {
 | `buildDemoAgentConfig` / `executeDemoAgent` | 为三种模式构建同一份 `demoagent.AgentConfig`、`demoAgentSnapshot` 与空白回答校验逻辑，避免配置漂移。 |
 | `runLive` | 直接装配 `deepseek.Adapter` 与 `demotools.ProductTools()` 执行，不连接 MySQL。 |
 | `runRecord` / `recordDemo` | 连接 MySQL 并自动执行 `mysql.MigrateUp`，通过 `RecordingModel`、`RecordingToolExecutor` 与 `RecordRun` 录制运行；无论成功还是失败（`StartRun` 自身失败除外）均输出 `Run ID`，便于后续重放。 |
-| `runReplay` | 只读连接 MySQL（不执行迁移），通过 `replay.OpenSession` 加载指定 `-run-id` 的录制；未传位置参数时默认沿用历史 `session.Run().Input`；使用 `ReplayModel` 与 `ReplayToolExecutor` 并经结构化配置比对执行 `replay.ReplayRun`，准确复现历史失败时输出诊断结果。 |
+| `runReplay` | 通过只读快照路径为 `-run-id` 打开 `Session`。省略位置输入时使用历史 `Run.Input`。使用 Replay 模型和工具核对配置、请求与结果，成功复现历史失败时输出该失败的诊断。 |
+
+`live` 需要模型凭证才能获得真实响应。`record` 还要连接数据库并执行迁移。`replay` 依赖历史存储和相同的 Agent 组装规则，模型、工具的调用结果由 Session 提供。CLI 要求的环境变量随这些依赖而变。 [模式与配置](../../cmd/demo/main.go)
 
 
 # 第八层：只读快照与 Run 查询（`recording/` & `runquery/`）
 
-> **当前实现范围**：M2.1 将 Run 与事件统一为可供 Inspect、文件导出和 Replay 消费的只读聚合。读取时校验记录的结构；是否可重放继续由第六层的 Session 判断。
+Run 列表和单次运行读取适合使用不同的接口。`runs` 只需要知道有哪些运行，并继续翻页。Inspect、导出、Replay 和 Diff 使用指定 Run 的元数据与有序事件。MySQL Recorder 可以同时满足 `RunLister` 和快照读取接口。文件 Loader 只打开一份已有历史，提供对应的 `LoadedSnapshot` 即可。 [共享快照](../../recording/snapshot.go) · [RunLister](../../runquery/query.go) · [文件 Loader](../../snapshotfile/file.go)
 
 ## Snapshot、RunSummary 与错误（`recording/snapshot.go`）
 
 ```go
 var ErrRunNotFound = errors.New("run not found")
 
-// Snapshot 仅包含 Run 与按 Sequence 升序排列的事件，供 Replay、Inspect 与文件导出使用。
+// Snapshot 包含同一次读取的 Run 与按 Sequence 升序排列的事件。
 type Snapshot struct {
     Run    Run
     Events []ExecutionEvent
@@ -1257,7 +1191,7 @@ type RunSummary struct {
 
 Started 与 Finished 通过 `CallID` 配对，可以交错；`Snapshot.Validate()` 不要求它们相邻，也不要求事件时间随 Sequence 单调递增。读取结果只在上述结构成立时返回；错误用 `recording.ErrInvalidRecording` 包装，可由 `errors.Is` 识别。内存和 MySQL 读取层另核对 `Run.LastSequence == uint64(len(Events))`。文件格式不保存 `LastSequence`，导入时由事件数回填。
 
-- **设计原因**：读取层只认定“这份记录的结构是否可信”。因此一份录制失败、末尾留有 Started 的 Snapshot 可以定位故障；`replay.NewSession` 还要求 `RecordingComplete`、没有 `RecordingError` 且调用事件相邻，结构合法并不自动赋予重放资格。
+结构校验保留未完成的历史。比如工具已写下 Started，Inspect 可以展示其位置，Diff 可以比较已经观察到的参数。在 Replay 中，工具还必须返回一条已录制的结果或错误，所以更严格的完成状态与相邻配对要求放在 `NewSession`。该分工也允许 Inspect 读取按 CallID 可配对的交错事件。 [共享结构校验](../../recording/snapshot.go) · [Replay 会话校验](../../replay/session.go)
 
 ## 两种 Snapshot 读取实现
 
@@ -1272,6 +1206,8 @@ func (r *mysql.Recorder) Snapshot(ctx context.Context, runID string) (recording.
 | `mysql.Recorder.Snapshot` | 在只读 `REPEATABLE READ` 事务中读取 Run 与按 Sequence 排序的事件；核对 `LastSequence`、MySQL JSON 列与 `payload_bytes` 的语义一致性，再执行共享校验；事务提交成功才返回。`readRun` 将 `sql.ErrNoRows` 包装为 `ErrRunNotFound`，数据库和 Context 故障保留各自错误链。 |
 
 MySQL 的 `payload_bytes` 保存写入时序列化的原始载荷；`readEvents` 先验证它与 JSON 列一致，再从这些字节还原事件。这样既能检查存储冗余副本是否冲突，也避免 MySQL JSON 规范化改变载荷中的数字表示。Run ID 不存在与存储损坏是两类错误，调用方分别检查 `ErrRunNotFound` 与 `ErrInvalidRecording`。
+
+Replay 的 `SnapshotReader` 与 Diff CLI 的内部 `snapshotReader` 都只声明 `Snapshot(context.Context, string) (recording.Snapshot, error)`。Go 按方法集检查接口，MySQL Recorder 和内存 Recorder 可以直接满足签名。文件来源已经由调用方打开，它用 `Loader.Load(ctx, reader)` 返回内容和格式。文件入口 `OpenFileSession` 接受 `SnapshotLoader`，因此可按文件来源检查格式，随后进入同一个 `NewSession`。 [存储读取实现](../../internal/storage/mysql/snapshot.go) · [Replay 读取接口](../../replay/session.go) · [文件 Replay](../../replay/file.go) · [Diff 来源接口](../../cmd/agentscope/diff.go)
 
 ## RunFilter、RunCursor 与 RunPage（`runquery/query.go`）
 
@@ -1312,7 +1248,7 @@ func CeilMicrosecond(t time.Time) time.Time
 
 `RunFilter.Validate()` 在访问数据库之前检查 `Limit` 为 `1–100`；非空的两种状态只能取对应已知枚举；时间边界非 nil 时不能为零，两个边界同时存在时必须满足 `From < To`。游标非 nil 时需要非空 ID、非零开始时间，且游标时间已处在微秒刻度。`Limit == 0` 也会报错：CLI 负责在构造 Filter 时以 `DefaultLimit` 填入默认值，不由存储层猜测调用方是否省略了参数。
 
-时间范围为左闭右开，即 `started_at >= StartedAtFrom` 和 `started_at < StartedAtTo`。`CeilMicrosecond` 先转 UTC，再向上取整至微秒；两个边界都如此处理，才能在 MySQL `DATETIME(6)` 上保留纳秒输入的比较语义。游标取数据库实际读出的时间，不用原始输入的纳秒值代替。
+SQL 的时间范围是左闭右开。MySQL 的 `DATETIME(6)` 只保存微秒，如果 API 传入比某个微秒位置晚一纳秒的下界，最近的合法匹配时间要从下一个微秒开始。上界也向上取整，随后用严格小于，使相同微秒粒度的候选时间得到原判断结果。`CeilMicrosecond` 先转换到 UTC 再做取整，而游标直接使用本页最后一条记录从库中读回的时间。 [筛选与时间转换](../../runquery/query.go) · [分页查询](../../internal/storage/mysql/list_runs.go)
 
 ## MySQL ListRuns（`internal/storage/mysql/list_runs.go`）
 
@@ -1330,7 +1266,7 @@ ORDER BY started_at DESC, id DESC
 LIMIT ? -- filter.Limit + 1
 ```
 
-多读一条只用于判断是否还有下一页；若有，丢弃额外记录，`NextCursor` 取本页**实际返回的最后一条**的 `StartedAt` 与 `ID`。下一页要带上原 Agent 类型、状态、录制状态及时间范围。相同 `started_at` 的 Run 依 ID 稳定排序；游标分页不保证多次请求之间的数据库快照一致性，并发新增、删除或更新会改变后续页所见内容。
+查询读取 `Limit + 1` 条，有额外条目即可生成下一页游标。游标须指向本页已返回的最后一条；若取额外条目，下一页的严格比较会跳过它。后续调用沿用原筛选条件，以 `started_at` 和 `id` 共同确定下一段顺序。并发写入仍可能改变后续请求能读到的结果，多个页面各有自己的读取时点。
 
 `migrations/002_run_query.up.sql` 在 `runs(started_at, id)` 上建立 `idx_runs_started_at_id`，对应 Down 删除索引；`001_recording` 的表结构保持原状。当前实现只提供游标分页，未提供偏移量分页接口。
 
@@ -1348,9 +1284,7 @@ migrations/002_run_query.down.sql      — 删除 Run 列表索引
 
 # 第九层：快照文件与展示保护（`snapshotfile/`）
 
-> **当前实现范围**：M2.1 定义 Replay Snapshot 与 Diagnostic Export 两种独立文件类型。文件均可离线加载并供 Inspect 使用；只有 Replay Snapshot 能继续进入 `replay.OpenFileSession`，且仍须满足 Replay Session 的完整性条件。
-
-这一层的职责是定义文件格式、提供文件读写接口、实现 Replay Snapshot 的加载与 Replay Session 构造，以及提供 Diagnostic Export 的离线检查与展示。Replay Snapshot 与 Diagnostic Export 的 Payload 都映射到同一个领域类型 `recording.Snapshot`，但文件格式不同，前者用于重放，后者仅用于诊断。
+把录制保存为文件时，需要保留来源和内容完整性。Replay Snapshot 带着原始业务值，可以用于重放或比较。Diagnostic Export 记录经脱敏和截断后留下的视图，用于离线检查。两种文件经过解码以后都包含 `recording.Snapshot`，所以 `LoadedSnapshot` 还要把 `Format` 和诊断处理记录一起交给消费方。这样，重放和 Diff 能明确识别可用于语义校验的来源。 [文件读写与来源标识](../../snapshotfile/file.go) · [文件 Replay](../../replay/file.go) · [Diff 输入校验](../../diff/input.go)
 
 ## 文件标识、公共 Envelope 与 LoadedSnapshot（`snapshotfile/file.go`）
 
@@ -1386,9 +1320,9 @@ type integrity struct {
 }
 ```
 
-`envelope` 和 `integrity` 是包内 DTO，文件顶层只能包含 `format`、`schema_version`、`payload`、`integrity` 四项。Replay Snapshot 的 Payload 必须且只含 `run`、`events`；Diagnostic Export 的 Payload 还必须包含 `diagnostic` 处理元数据。两种格式都从同一个 `recording.Snapshot` 映射，不在领域类型中存放文件格式与版本。加载返回的 `LoadedSnapshot.Format` 用于区分数据来源，`Diagnostic` 仅在诊断格式中非 nil。
+Envelope 的四项固定为 `format`、`schema_version`、`payload`、`integrity`。Replay Snapshot 的 Payload 包含 `run` 与 `events`，Diagnostic Export 还要求 `diagnostic`。Loader 把格式保留在 `LoadedSnapshot.Format`，诊断元数据只在对应格式中填入 `Diagnostic`。领域的 Run 与事件因此可以继续共用同一组类型。
 
-`SchemaVersion` 当前明确支持 `1.0.0`。Loader 对其他版本直接报错，不因为主版本相同就推断兼容。`MaxFileBytes` 为 **16 MiB**，包括 Envelope 的全部 JSON 字节和空白；Loader 最多读取上限加一字节来识别超限，Writer 也在写入前检查最终文件长度。
+Loader 按精确版本 `1.0.0` 解释 Envelope，其他版本目前会返回错误。读取和写入都使用 `MaxFileBytes` 限制整份文件为 16 MiB，空白同样计入大小。读取多允许一个字节，用于识别输入是否已经超限。
 
 ### Payload DTO 边界（`snapshotfile/dto.go`）
 
@@ -1424,7 +1358,7 @@ type eventDTO struct {
 }
 ```
 
-文件 DTO 与 `recording.Run`、`ExecutionEvent` 是显式转换关系，不直接把领域结构体序列化为文件格式。`RunDTO` 不含 `LastSequence`：导出时检查非零的领域 `LastSequence` 与事件数相符；导入时用 `uint64(len(Events))` 回填。Events 在文件数组中的顺序就是 Sequence 顺序，要求从 `1` 起连续递增。时间导出为 UTC 的 RFC3339Nano；导入要求带时区的 RFC3339 时间，纳秒精度保留。比较 Run/事件边界时按时间值判断，不要求原字符串的时区写法相同。
+显式 DTO 转换把文件兼容性留在 `snapshotfile`。例如 `LastSequence` 可从文件中按序排列的事件重建，所以 `RunDTO` 无需额外保存它。导出时核对非零的领域序号与事件数量，导入时用数量回填，事件仍须从 `1` 连续递增。时间写为 UTC RFC3339Nano，读取带时区的 RFC3339 时间后按实际时间值比较。两个值即使使用不同的时区表示，也可落在同一事件边界。
 
 `Config` 可为任意单个合法 JSON 值，保持以下区别：
 
@@ -1463,13 +1397,13 @@ func checkEvent(data json.RawMessage) error
 func checkEventPayload(kind recording.EventKind, data json.RawMessage) error
 ```
 
-`object` 先按 Token 读取 JSON Object，检查 Key 的精确拼写、是否重复、必需字段是否出现及字段值能否为 `null`；嵌套受控 DTO 递归使用对应的 `check`。再将原始字节解码成私有 DTO，不依赖 `encoding/json` 对大小写、重复 Key 或缺失字段的宽松行为。顶层还拒绝一个完整 JSON 值之后的尾随数据。事件的 `payload` 虽是 RawMessage，也必须按 Kind 通过 `checkEventPayload`；开放的只是指定业务 JSON 值内部。
+文件形状用 Token 扫描显式检查。`object` 核对字段名的精确拼写、重复字段、必需字段和 `null` 的合法位置，然后才交给私有 DTO 解码。根对象之后的尾随数据会被拒绝。事件载荷即使以 RawMessage 接收，外层也要根据 Kind 校验，允许自由取值的是标明可保存业务 JSON 的字段。
 
-`RunDTO` 的状态枚举、非零时间、首尾事件、相同 Run ID、结束结果与 `CallID` 配对继续由领域校验处理；`DiagnosticMetadata` 的路径还须单独做具体节点与目标校验。文件中的 `config: null` 是唯一允许显式 JSON `null` 的开放值之一，其他受控字段按 DTO 约束处理。发现任一无效结构时，Loader 不返回部分 Snapshot。
+DTO 解码负责文件形状与值的转换。随后 Snapshot 校验 Run 状态与事件之间的关系，例如时间、CallID 配对和最终结果是否一致。诊断元数据另行检查具体路径及其 Target。任何阶段发现错误，调用方都会收到错误而没有可供消费的 Snapshot。 [严格解析](../../snapshotfile/strict.go) · [数据转换](../../snapshotfile/dto.go) · [领域校验](../../recording/snapshot.go)
 
 ## Integrity 与导入导出顺序
 
-摘要输入的编码约定是：
+摘要覆盖原始 Payload、格式和版本。前缀与长度字段使各部分在哈希输入中有确定边界，Loader 可以在将 Payload 解释为领域数据之前验证取得的字节。
 
 ```text
 SHA256(D || L(F) || F || L(V) || V || L(P) || P)
@@ -1480,7 +1414,7 @@ P = 文件中最终保存的 payload 原始 JSON 字节
 L(x) = uint32 大端表示的 x 字节长度
 ```
 
-域标识 `D` 无长度前缀；格式、版本和 Payload 三段各有四字节长度前缀。`integrity.algorithm` 必须为 `sha256`，`digest` 为计算得到的 64 字符小写十六进制串。Loader 直接对文件中的 Payload 原始字节验算，再进行 DTO 与领域解码；不能先把 Payload 解析并重新序列化后再比较。Diagnostic Export 的摘要覆盖处理后真正写入的 Payload，包含 `diagnostic` 元数据。SHA-256 可发现意外损坏或未同步更新摘要的修改，不提供来源认证。
+域标识 `D` 为固定字节串，没有长度前缀。`integrity.algorithm` 固定为 `sha256`，`digest` 用 64 位小写十六进制字符保存。Diagnostic Export 使用处理完成且包含 `diagnostic` 的最终载荷作为输入。给 Payload 增加缩进就会改变摘要，即使解码后的业务值相等。摘要用来发现字节变化，若要验证作者身份还需要独立的认证机制。 [摘要实现](../../snapshotfile/file.go)
 
 ```go
 type Loader struct{}
@@ -1499,7 +1433,7 @@ func Redact(snapshot recording.Snapshot, options DiagnosticOptions) (LoadedSnaps
 | `Redact` | 使用与 Diagnostic Export 相同的处理流程返回经校验的内存 `LoadedSnapshot`，供 Inspect 的文本和 JSON 报告共享展示规则。 |
 | `writeEnvelope` | 预先构造、校验完整 Envelope 与上限，确认编码的 Payload 字节正是摘要输入，最后调用一次 `dst.Write` 并检查短写。它不负责打开、关闭、Flush 或重命名目标文件。 |
 
-`ErrFileTooLarge` 标记大小上限错误；文件内容校验失败包装 `ErrInvalidFile`，加载 Reader 本身的 I/O 错误保持原有错误。`ErrCredentials` 表示发现凭证或敏感的 JSON Key，具体保护规则见下节。Writer 在前期校验失败时向目标写入零字节；一旦进入实际 I/O，Writer 报错或短写仍可能在目标中留下部分字节，文件级提交由 CLI 处理。
+调用方可以分别识别大小超限的 `ErrFileTooLarge`、内容校验失败的 `ErrInvalidFile` 和发现凭证时的 `ErrCredentials`。Reader 的 I/O 错误沿用原错误链。Writer 在内存中准备完整 Envelope，所以前置校验失败时，目标还未收到字节。真正调用 `Write` 后，报错或短写可能已留下部分内容。CLI 因此把 Writer 接到同目录的临时文件，再负责提交最终路径。 [文件读写](../../snapshotfile/file.go) · [文件提交](../../cmd/agentscope/export.go)
 
 ## 诊断元数据与脱敏规则（`snapshotfile/protect.go`）
 
@@ -1544,13 +1478,9 @@ func ProtectText(text string, credentials ...string) string
 
 `RedactionRule.Path` 是相对 Target 文档执行的 RFC 9535 JSONPath；首版允许的 Target 为 `run.config`、`run.input`、`run.output`、`model.request`、`model.response`、`tool.input`、`tool.output`。创建规则时检查 Target 和 JSONPath 语法，未知 Target 或无效 Path 返回错误。对重复的调用实例分别求值；多条规则选择同一具体路径时只处理并记录一次。`Truncate` 可选择默认范围以外的业务 JSON 文本。
 
-处理发生在由 Snapshot 编码产生的独立 JSON 树上，顺序固定为：
+诊断处理在从 Snapshot 编码出的副本上运行。先根据常见凭证键名、文本模式和 `Credentials` 中的显式值做保护。若敏感内容位于属性名，替换其值仍会暴露键名，因此这一情况返回 `ErrCredentials`。随后逐个处理自定义 JSONPath 命中的节点，再按默认范围和 `Truncate` 规则截断字符串。先保护再截断可以避免留下凭证片段。设置 `MaxTextBytes == 0` 只关闭可配置截断。
 
-1. **强制凭证保护**：检查已知的 API Key、Authorization、Password、Token、DSN、Cookie 等 Key 与文本模式，并检查 `Credentials` 显式给出的非空值；即使 `MaxTextBytes == 0`，这一步也会执行。包含敏感信息的 JSON 属性名无法通过替换值消除，直接返回 `ErrCredentials`。
-2. **自定义脱敏**：对 JSONPath 命中的具体节点执行类型保持式替换；同一节点只处理一次。
-3. **逐字段截断**：处理默认文本范围及 `Truncate` 指定的额外字符串，并记录真正超限的路径。标识、枚举、结构性 Key 和调用序号不参与默认截断。
-4. **结果校验**：形成 `DiagnosticMetadata`，重新检查 DTO、命中路径与 Run/Event 关系；如果脱敏导致必需标识、错误语义或 Run/结束事件副本不一致，返回错误，不回退输出原始值。
-5. **序列化与摘要**：将最终包含 `diagnostic` 的 Payload 编码，计算前节摘要，写入 Envelope。
+处理结束后记录实际命中的位置，重新验证 DTO、诊断路径以及 Run 与结束事件的一致性。若规则破坏结构或必要字段，Writer 返回错误。通过校验的诊断内容最终与 `diagnostic` 元数据一起编码，并对写入的字节计算摘要。
 
 | 原 JSON 值 | 替换后的值 |
 | --- | --- |
@@ -1565,7 +1495,7 @@ func ProtectText(text string, credentials ...string) string
 
 `DiagnosticMetadata.PolicyVersion` 当前为 `"1"`，`MaxTextBytes` 记录本次实际使用的上限。`RedactedPaths` 和 `TruncatedPaths` 为具体命中的规范化 JSONPath，含 `run` 或 `events` 下的实例位置；同时记录 `Target`，方便定位多次同类调用。没有命中时写空数组 `[]`。Loader 检查路径不重复，并确认每条路径确实指向文件中的一个节点且 Target 与节点位置一致；元数据不保存原始值或原始文本长度。
 
-- **关键设计原因**：Replay Snapshot 保留业务载荷供严格重放，须按受保护文件管理；Diagnostic Export 可以用于分享与检查，但自定义业务敏感字段仍需调用方提供规则。`LoadedSnapshot.Format` 与处理元数据使后续消费者能识别已经改写过的值，不能把 `[REDACTED]` 当作历史运行的真实输入或输出。
+如果诊断文件要交给其他人，业务字段由调用方通过 JSONPath 明确选择。内置凭证保护按键名和值的模式识别，业务敏感字段往往需要依赖应用自身的语义。诊断元数据可以追查具体处理位置，原始文件则保留给需要读取真实业务值的路径。 [文件格式](../../snapshotfile/file.go) · [诊断处理](../../snapshotfile/protect.go)
 
 ## 文件 Replay 入口与包位置
 
@@ -1604,11 +1534,9 @@ flowchart TD
 
 # 第十层：Trace 检查层（`inspect/`）
 
-> **当前实现范围**：`inspect` 从已经通过结构校验的 Snapshot 构建步级视图，不新增 Step 持久化表，也不改变 Run/Event 的原始事实。完整、运行中及录制失败的 Run 都可展示；来自诊断文件的报告会携带其处理来源。
+Inspect 把散落在事件序列里的调用信息放回同一个 Step。比如一个模型调用先开始，中间出现一对工具事件，最后模型调用才结束。`Build` 按 CallID 填入结束位置，按开始序号排列两项，因此读者可以同时看见调用结果和原来的交错顺序。尚未收到 Finished 时，已有 Started 仍构成可查的 `pending` Step。
 
-Trace 是按调用顺序的 Step 列表，Step 由 Started/Finished 配对形成。每个 Step 记录调用类型、开始与结束时间、输入输出、错误信息和在 Run 中的事件位置。Trace 还派生出 TraceSummary，统计模型/工具调用数、完成/未完成/失败步骤数、总耗时和 Token 使用情况。
-
-`inspect` 包的职责是从 Snapshot 派生出可供展示的 Trace 与 TraceSummary，供 CLI、Web UI 或其他工具使用。它不修改 Snapshot，也不写入数据库或文件。
+`Trace` 保存 Run 与派生的有序 Step。`TraceSummary` 在读取时计算状态计数、耗时及 Token 覆盖，因此 Inspect 和 Diff 可以复用统计口径，存储继续保留原始事件。 [Trace、Step 与 Summary](../../inspect/trace.go)
 
 ## Trace 与 Step（`inspect/trace.go`）
 
@@ -1653,7 +1581,7 @@ func (s Step) Status() StepStatus
 func (s Step) Duration() *time.Duration
 ```
 
-一个调用对应一个 Step：相同 `CallID` 的 Model 或 Tool Started/Finished 合并为一项，未配对的 Started 仍占一项。`run_started` 和 `run_finished` 只界定 Run，不生成 Step。
+每个 Step 对应一次已开始的模型或工具调用。Run 的两个边界事件保留在 Run 的时间和结果中。`ModelInput` 等模型字段与 `ToolName` 等工具字段随 Kind 取用，结束位置以指针表示是否观测到 Finished。
 
 | 方法 | 职责与实现说明 |
 | --- | --- |
@@ -1704,7 +1632,7 @@ Token 统计以模型 Step 为分母，包含成功、失败与未结束的模�
 ReportedCalls + MissingCalls == ModelCalls
 ```
 
-所有模型调用都有 Usage 时为 `complete`，一部分有 Usage 时为 `partial`，一个也没有时为 `unavailable`。零模型调用归入 `unavailable`；`partial` 与 `unavailable` 下，三个 Token 数字只表示已报告部分，不可当作 Run 的实际总消耗。这里的 Status 是用量覆盖情况，与 `Run.Status`、`RecordingStatus` 和 Step.Status 分开。
+覆盖状态只从已经观测到的 Model Step 推导。至少一项有 Usage 且没有缺失时为 `complete`，有报告也有缺失时为 `partial`，其余为 `unavailable`，包括零模型调用。总数字段描述已报送的用量。因此录制失败的 Run 也可能具有完整的已观测 Token 覆盖。
 
 ## 受保护的 Report 与数据来源
 
@@ -1727,11 +1655,9 @@ type Report struct {
 func NewReport(source snapshotfile.LoadedSnapshot, options snapshotfile.DiagnosticOptions) (Report, error)
 ```
 
-`NewReport` 先调用 `snapshotfile.Redact(source.Snapshot, options)`，在受保护的副本上构造 Trace、StepReport 和 Summary；原始 Snapshot 保持不变。`SourceFormat` 表示输入文件类型，数据库来源时为空；`SourceDiagnostic` 保存输入 Diagnostic Export 已有的脱敏与截断记录；`Presentation` 保存**这一次展示**所执行的处理记录。二者分开，避免把原文件已经改写的数据误认作本次处理才产生的值。
+`NewReport` 为展示先调用 `snapshotfile.Redact`，再从副本构造 Step、状态与 Summary。`SourceFormat` 标明文件类型，MySQL 来源时为空。`SourceDiagnostic` 保存原诊断文件已有的处理记录，`Presentation` 则说明本次检查过程中的处理。这样，即使对已经脱敏的文件再应用一套展示规则，读者仍能追查两次处理各自来自哪里。
 
-CLI 的文本报告列出 Run 双状态、总耗时、各类 Step 数、Usage 覆盖及已报告 Token；每个 Step 展示开始/结束 Sequence、Kind、状态、工具名和可计算的耗时。文本与 `--json` 均消费同一 `Report`，并包含受保护的详细载荷；输入为诊断文件时保留来源处理记录。
-
-- **设计原因**：Trace 是只读视图，保留事件的真实 Sequence 和未完成调用，后续 Diff 与 Evaluator 可从同一 Run/Event 契约继续构造自己的结果。当前 `inspect` 仅提供聚合与展示，尚无 Diff 或评估判定。
+CLI 文本和 JSON 都用同一份 Inspect Report，因此展示规则在选择输出格式之前已经确定。Diff 则需要在原始 Trace 上比较业务值，随后只在报告中写字段路径与摘要。两个入口共用 `Build` 的调用配对规则，按自己的用途决定保护发生在聚合前还是报告生成时。 [Inspect 报告](../../inspect/trace.go) · [Diff 来源装配](../../cmd/agentscope/diff.go)
 
 ## 包位置
 
@@ -1758,9 +1684,490 @@ flowchart TD
     L --> M["CLI 文本或 JSON 输出"]
 ```
 
-# 第十一层：查询、检查与导出入口（`cmd/agentscope/`）
+# 第十一层：轨迹比较层（`diff/`）
 
-> **当前实现范围**：M2.1 交付 `runs`、`inspect`、`export` 三类纯数据命令。`cmd/demo` 仍是被测 Agent 的 Live/Record/Replay 演示入口；CLI 目前没有 `diff`、`eval` 或 `test` 命令。
+两次录制之间没有共享的调用 ID，序号也只能在各自的 Run 内定位。如果候选多执行了一次工具调用，直接用行号比较会让后续步骤成批错位。因此 `diff.Compare` 先找出两个执行序列中能对应的步骤，再核对输入、响应和已观测状态。出现录制缺口时，它还要判断哪些单侧步骤可以确认为增删，哪些只能说明对侧没有观察到。
+
+比较入口接收两份内存中的 `inspect.Trace`。文件和 MySQL 各自负责读取，由调用方转为统一的输入结构。这样，测试可以直接给出两条轨迹来验证对齐规则，CLI 的四种来源组合也可以共用同一套报告生成逻辑。 [比较入口](../../diff/compare.go) · [CLI 来源装配](../../cmd/agentscope/diff.go)
+
+```mermaid
+flowchart TD
+    A["MySQL Recorder.Snapshot"] --> C["inspect.Build"]
+    B["本地文件 Loader.Load"] --> C
+    C --> D["Compare：校验基线与候选 Trace"]
+    G["Go 调用方提供 Input"] --> D
+    D --> E["按 Step Kind 与工具名对齐"]
+    E --> F["准备 JSON、请求与消息历史"]
+    F --> H["比较初始条件、Run 结果并收集录制完整性"]
+    H --> I["沿配对路径比较 Steps、指标与单侧位置"]
+    I --> J["DiffReport"]
+    J --> K["CLI 文本或 JSON"]
+```
+
+## 比较入口与输入校验
+
+```go
+type Input struct {
+    Trace  inspect.Trace
+    Format snapshotfile.Format
+}
+
+type Options struct {
+    Credentials []string
+}
+
+func Compare(baseline, candidate Input, options Options) (DiffReport, error)
+```
+
+### 从两个文件构造比较输入
+
+`inspect.Build` 返回的 Trace 只有领域数据。文件格式取自 Loader，继续保存在 `diff.Input.Format`，供比较器判定输出能否代表原始录制。下面的示例接收两个已经打开的 Reader，底层文件仍由调用方管理。MySQL 同样通过 `inspect.Build` 构造 Trace，来源格式为空值。
+
+```go
+package comparison
+
+import (
+    "context"
+    "fmt"
+    "io"
+
+    "github.com/resonaaaaa/AgentScope/diff"
+    "github.com/resonaaaaa/AgentScope/inspect"
+    "github.com/resonaaaaa/AgentScope/snapshotfile"
+)
+
+func CompareReplayFiles(ctx context.Context, baseline, candidate io.Reader, options diff.Options) (diff.DiffReport, error) {
+    a, err := loadDiffInput(ctx, baseline)
+    if err != nil {
+        return diff.DiffReport{}, fmt.Errorf("baseline: %w", err)
+    }
+    b, err := loadDiffInput(ctx, candidate)
+    if err != nil {
+        return diff.DiffReport{}, fmt.Errorf("candidate: %w", err)
+    }
+    return diff.Compare(a, b, options)
+}
+
+func loadDiffInput(ctx context.Context, src io.Reader) (diff.Input, error) {
+    loaded, err := (snapshotfile.Loader{}).Load(ctx, src)
+    if err != nil {
+        return diff.Input{}, err
+    }
+    trace, err := inspect.Build(loaded.Snapshot)
+    if err != nil {
+        return diff.Input{}, err
+    }
+    return diff.Input{Trace: trace, Format: loaded.Format}, nil
+}
+```
+
+Loader 的错误发生在输入构造阶段，例如文件内容损坏时可通过 `errors.Is` 识别 `snapshotfile.ErrInvalidFile`。成功读出 Diagnostic Export 时，`Compare` 会根据保留下来的格式返回 `diff.ErrDiagnosticExport`。展示保护之后的内容已经不是历史原值，只有用原始 Replay Snapshot 才能比较字段语义。 [文件 Loader](../../snapshotfile/file.go) · [Diff 输入校验](../../diff/input.go)
+
+### 输入契约与错误
+
+| 输入或错误 | 当前行为 |
+| --- | --- |
+| `Input.Format == ""` | 调用方声明为原始轨迹，CLI 的 MySQL `run` 来源走此路径。 |
+| `snapshotfile.ReplaySnapshot` | CLI 使用 `Loader.Load` 校验格式、摘要和 DTO，再由 `inspect.Build` 生成 Trace。直接调用 Go API 时，`Format` 由调用方提供，`Compare` 只能校验传入的 Trace。 |
+| `ErrDiagnosticExport` | 拒绝 `snapshotfile.DiagnosticExport`，提示改用 Replay Snapshot。 |
+| `ErrInvalidTrace` | 拒绝未知来源格式、结构错误或领域字段非法的 Trace，可用 `errors.Is` 识别并按错误上下文定位基线或候选侧。|
+| `ErrTooLarge` | Step 数或对齐矩阵超过实现上限，同样可用 `errors.Is` 识别。 |
+
+CLI 一般从合法 Snapshot 生成 Trace，Go 调用方也能自行构造 Step。`Compare` 因此用 Run 边界和各步位置重建事件，再调用共享的 `Snapshot.Validate`。重建后的事件如果出现空洞、重复位置或载荷冲突，就可以按原有时序规则报错。比较器还有独立的领域字段预处理，供消息和模型设置等细粒度比较使用。 [输入校验](../../diff/input.go) · [Snapshot 校验](../../recording/snapshot.go)
+
+### Trace 校验顺序（`diff/input.go`）
+
+```go
+func validateInput(input Input) error
+func validateTrace(t inspect.Trace) error
+func prepareTrace(t inspect.Trace) (preparedTrace, error)
+```
+
+输入阶段总是先处理基线。`validateInput` 检查格式和 Step 数，再调用 `validateTrace`。两边都通过结构校验才进行 Step 对齐。字段预处理发生在对齐之后，同样先基线、后候选。
+
+`validateTrace` 根据 Run 开始、各 Step 开始、已观测的各 Step 结束和 Run 结束计算实际事件数量。Sequence `1` 是 `RunStarted`。若 `Run.FinishedAt` 存在，在尾部填入 `RunFinished`，使用已知的 Run 输出或执行错误，二者都缺失时读取录制错误。每条 Step 的开始位置必须严格递增且未被占用。已结束 Step 要求 `FinishedSequence` 大于开始序号且带 `FinishedAt`。未结束 Step 只允许保存开始事实，不能携带结束时间、响应、工具输出或错误。
+
+事件位置填好后，共享校验检查连续序号、Run 边界、调用 ID、配对及 Kind 载荷。已标为 `complete` 的录制必须有全部 Finished。`LastSequence` 非零时也须与事件数一致，零值表示跳过这一项元数据对账。`prepareTrace` 进一步校验用于比较的工具定义参数、工具调用参数与业务 JSON，同时检查四种 Role、空值或已知 ToolChoice、三种 FinishReason，以及有限的 `Temperature` 和 `TopP`。
+
+`Compare` 为基线和候选的输入错误加上对应侧的前缀，预处理错误也携带该信息。调用方可以用 `errors.Is` 判断 `diff.ErrInvalidTrace`，若错误来自共享结构校验，还能继续识别 `recording.ErrInvalidRecording`。单侧步数超限属于输入错误，Step 配对矩阵超限的上下文为 `steps:`，消息矩阵超限时则给出 `model messages:` 或 `model message history:`。这些资源错误均可识别为 `diff.ErrTooLarge`。任一阶段失败时返回零值报告。 [输入校验](../../diff/input.go) · [事件校验](../../recording/event.go) · [错误传播](../../diff/compare.go)
+
+### 预处理类型与字段来源（`diff/input.go`）
+
+
+```go
+// value 用于保存 JSON 值及其摘要，便于比较和报告。
+type value struct {
+    data    any   // data 是JSON解析后的Go值
+    summary string  // summary 是可安全展示的摘要字符串
+}
+
+// message 保存可用于对齐的内容键及可报告的字段。
+type message struct {
+    key    string       // 唯一键，用于历史前缀和 LCS 比较
+    fields map[string]value    // 字段映射，保存消息的各个字段及其值
+}
+
+// request 表示模型请求，包含设置、消息列表、前一个请求指针和可验证的前缀长度。
+type request struct {
+    settings   map[string]value     // settings 保存模型、生成参数和有序工具定义
+    messages   []message    // messages 是模型消息列表
+    before     *request     // before 指向同一 Trace 中上一条 Model 请求
+    appendFrom int      // appendFrom 是可验证的前缀长度，历史被缩短或改写时为 -1
+}
+
+// preparedStep 表示预处理后的 Step，包含请求、响应、输入和输出。
+type preparedStep struct {
+    request       *request      // request 是模型请求，Tool Step 时为 nil
+    response      map[string]value  // response 保存模型响应的字段及其值
+    input, output value     // input 和 output 是工具 Step 的输入和输出 JSON 值
+}
+
+// preparedTrace 表示预处理后的 Trace，包含步骤列表、首条模型请求、Run 配置和输出。
+type preparedTrace struct {
+    steps  []preparedStep   // 处理后的步骤列表，保持与原始 Step 下标一致
+    first  *request     // first 指向首条模型请求，Tool Step 时为 nil
+    config value    // config 保存 Run 配置的 JSON 值
+    output *message     // output 指向 Run 输出的模型消息，若无输出则为 nil
+}
+
+func businessJSON(data json.RawMessage) (value, error)
+func prepareMessage(m agentscope.Message) (message, error)
+func prepareRequest(m *agentscope.ModelRequest, before *request) (*request, error)
+func prepareStep(s inspect.Step, previous *request) (preparedStep, error)
+```
+
+| 类型或函数 | 职责与实现说明 |
+| --- | --- |
+| `value` / `businessJSON` | 将实际比较值与报告摘要配对。`value.equal` 同时比较摘要及实际值，`label` 将空摘要显示为 `unset`。`businessJSON` 对非空 JSON 解析、规范化数字，再保存可安全展示的根摘要。 |
+| `message` / `prepareMessage` | `fields` 用于生成字段差异。`key` 由带引号的 Role、Content、各 ToolCall 的 Name、参数是否存在以及规范化的参数 JSON 组成，用于历史前缀和 LCS 比较。 |
+| `request` / `prepareRequest` | `settings` 保存模型、生成参数与有序工具定义。`before` 指向同一 Trace 中上一条 Model 请求。已有上一请求时，`appendFrom` 为可验证的前缀长度，历史被缩短或改写时为 `-1`。 |
+| `preparedStep` / `prepareStep` | Tool Step 填入 JSON `input`、`output`。Model Step 填入 `request`，有 `ModelOutput` 时再展开响应字段。 |
+| `preparedTrace` / `prepareTrace` | 维持预处理后 Step 与原始 Step 下标一致，保存首条模型请求、Run 配置和输出。扫描过程中更新各 Model 请求的 `before`，期间的 Tool Step 不改变这个指针。 |
+
+### 共享 JSON 值比较（`internal/jsonvalue/`）
+
+```go
+func Parse(data []byte, optional bool) (any, bool)
+func Equal(a, b any) bool
+func Summary(value any) string
+func NormalizeNumbers(value any) any
+```
+
+| 函数或比较点 | 行为 |
+| --- | --- |
+| `Parse` | 对可选的零长度输入返回包内 `unset` 标记。其余输入先用 `json.Valid` 验证为一个 JSON 值，再用 `UseNumber` 解码。显式 `null` 解码为 `nil`。 |
+| `Equal` | 使用 `reflect.DeepEqual`。对象按键值比较，数组按元素顺序比较。原始的 `json.Number` 值按字面量比较。 |
+| `NormalizeNumbers` | 递归更新新解析的 map 与 slice。非零数字去除无意义的前导零和尾随零，保留符号，并通过 `big.Int` 调整十进制指数。所有形式的零归一为 `0`。只处理指数本身，避免按指数展开一个巨大整数。 |
+| `Summary` | 对象给字段数，数组给元素数，字符串给字节数。数字、布尔、空值和缺省值用固定标签。 |
+| Diff 对缺省值的处理 | `businessJSON` 在 `RawMessage == nil` 时保留缺省值，非 nil 的零长度 JSON 返回错误。`null` 是合法的独立值，例如 nil 配置和显式 `null` 会产生 `run.config` 差异。 |
+| Replay 对缺省值的处理 | `replay.decodeJSON` 把自身的 `optional` 传给 `Parse`。可选零长度值保留原有 `unset` 语义，匹配入口继续在首处偏离时返回 `Mismatch`。 |
+
+Diff 比较两条历史中的业务值，数字的不同写法可能代表同一个输入。因此它在共享解析之后调用 `NormalizeNumbers`，例如 `{"n":9007199254740993,"items":[1,2]}` 与 `{"items":[1.000,2e0],"n":9007199254740993e0}` 会判为相等。交换数组元素或改变大整数末位，仍会产生差异。Replay 沿用第六层的字面量比较规则。模型采样参数已经以 `*float64`、`*int` 保存，Diff 直接比较这些有类型的值，nil 指针表示缺省。 [共享实现](../../internal/jsonvalue/value.go) · [Diff 数值与标识测试](../../diff/compare_test.go) · [Replay Matcher](../../replay/matcher.go)
+
+## 分类、定位与报告类型
+
+```go
+type Classification string
+// Classification 表示 Step 差异的分类。
+const (
+    Unchanged Classification = "unchanged"
+    Modified  Classification = "modified"
+    Added     Classification = "added"
+    Removed   Classification = "removed"
+)
+
+// Source 表示报告中基线或候选的来源，包括 Run ID 和 Snapshot 文件格式。
+type Source struct {
+    RunID  string
+    Format snapshotfile.Format
+}
+
+// StepLocation 表示 Step 在 Trace 中的位置信息。
+type StepLocation struct {
+    Kind             inspect.StepKind
+    Status           inspect.StepStatus
+    CallID           string
+    ToolName         string
+    StartedSequence  uint64
+    FinishedSequence *uint64
+    StartedAt        time.Time
+    FinishedAt       *time.Time
+}
+
+// FieldChange 保存字段路径，以及两侧的安全摘要。
+type FieldChange struct {
+    Path      string    // JSONPath 相对 Target 文档的字段路径
+    Baseline  string    // 基线摘要
+    Candidate string    // 候选摘要
+}
+
+// StepDiff 表示两个 Trace 中对应 Step 的差异，包括分类、基线和候选定位，以及字段变化。
+type StepDiff struct {
+    Classification Classification
+    Baseline       *StepLocation
+    Candidate      *StepLocation
+    Changes        []FieldChange
+}
+
+// IntegrityChange 表示录制完整性检查的变化，包括类型、侧别、字段变化或 Step 定位。
+type IntegrityChange struct {
+    Kind  string
+    Side  string
+    Field *FieldChange
+    Step  *StepLocation
+}
+
+// DiffReport 表示两个 Trace 的整体差异报告，包括基线和候选来源、条件变化、Step 差异、Run 结果变化、录制完整性变化以及指标。
+type DiffReport struct {
+    Baseline                  Source
+    Candidate                 Source
+    ConditionChanges          []FieldChange
+    StepDiffs                 []StepDiff
+    RunResultChanges          []FieldChange
+    RecordingIntegrityChanges []IntegrityChange
+    Metrics                   Metrics
+}
+
+type Divergence struct {
+    StepIndex *int
+    RunResult bool
+}
+
+func (r DiffReport) FirstDivergence() *Divergence
+func (r DiffReport) ChangeCount() int
+```
+
+`StepDiff` 的双侧定位对应配对步骤，`Added` 只提供候选定位，`Removed` 只提供基线定位。`StepLocation` 保留同一条轨迹内的 CallID、序号和时间，供回查录制。`FieldChange` 使用字段路径和类型、字节长度、项数或 `unset` 等摘要，原值不同的两侧可以显示相同摘要。报告中的 Run ID、CallID 和工具名通过 `snapshotfile.ProtectText` 处理已知凭证模式与 `Options.Credentials` 提供的值。 [报告定义及 JSON 字段](../../diff/report.go) · [报告构造](../../diff/compare.go)
+
+| Go 类型 | JSON 字段与缺省行为 |
+| --- | --- |
+| `Source` | `run_id` 始终输出。`format` 对原始 Run 省略，文件来源为 `agentscope.replay-snapshot`。来源中只带 Run 定位和格式。 |
+| `StepLocation` | `kind`、`status`、`call_id`、`started_sequence`、`started_at` 始终输出。空 `tool_name` 省略，缺失的 `finished_sequence` 和 `finished_at` 省略。 |
+| `StepDiff` | `classification` 始终输出。单侧分类省略另一侧定位。`changes` 只在有字段变化时出现，整步增删通过分类和定位表达。 |
+| `FieldChange` | `path`、`baseline`、`candidate` 均为字符串。业务 JSON 值作为整体比较并给出根摘要，路径例如 `tool_input`，不会展开成业务键路径。 |
+| `IntegrityChange` | `kind` 始终输出。按条目类型附 `side`、`field` 或 `step`。 |
+| `DiffReport` | `baseline`、`candidate`、`condition_changes`、`step_diffs`、`run_result_changes`、`recording_integrity_changes`、`metrics`。`Compare` 初始化这些列表和 `metrics.steps`，成功但无条目时序列化为 `[]`。 |
+| `Divergence` | 使用 `step_index` 或 `run_result`。Step 定位使用 `*int`，因此首步下标 `0` 也会输出。CLI 在没有分歧时输出 `"first_divergence":null`。 |
+
+`ProtectText` 在发现显式提供的凭证子串或内置凭证模式时，把整个展示值替换为 `[REDACTED]`。Step 对齐、工具名比较、业务值比较均在原始输入上完成，即使两个工具名最终被替换为相同占位符，原始比较仍可发现其差异。字符串长度按 UTF-8 字节计，布尔、数字及 JSON 对象内的值均只给摘要。执行错误的 `Message` 不进入报告，Kind 和 Code 的变化也只显示摘要。 [凭证保护](../../snapshotfile/protect.go) · [字段及定位构造](../../diff/compare.go)
+
+## Step 对齐与字段比较
+
+如果两边都执行 `lookup`，候选仅改了参数，报告应能定位到 `tool_input`。因此用于配对的权重只看两步能否按调用种类对应，以及工具名是否相同。同类工具换名依然可以配对，随后由字段比较报告名称变化。按开始顺序做最长公共子序列（LCS），还允许比较器跳过中间增加或缺失的一个步骤，继续对齐后面的调用。
+
+得分先比较总配对数，再比较同名工具的配对数。两项仍相同的情况下，取按 `(基线下标, 候选下标)` 排列的字典序最早路径，保证相同输入得到稳定的结果。配对之间遇到两侧各自的步骤时，报告固定先列基线侧。 [对齐实现](../../diff/align.go) · [Step 配对规则](../../diff/compare.go)
+
+对齐成本与两侧长度的乘积有关，所以仅限制 Step 数还不够。每侧上限为 `4,000`，每次 Step 或消息矩阵上限为 `1,000,000` 个单元，包含边界行列。消息历史还可能重复构造矩阵，所有轮次合起来共用 `8,000,000` 个单元的预算。两侧各有 `1,000` 个 Step 时即需要 `1,002,001` 个单元，会在分配前返回 `ErrTooLarge`。 [资源限制](../../diff/align.go) · [消息预算](../../diff/messages.go)
+
+### 加权 LCS（`diff/align.go`）
+
+```go
+type matchWeight uint8
+
+const (
+    noMatch matchWeight = iota
+    regularMatch
+    preferredMatch
+)
+
+type pair struct{ left, right int }
+type score struct{ matches, preferred int32 }
+
+func (s score) better(other score) bool
+func align(left, right int, budget *int, weight func(int, int) matchWeight) ([]pair, error)
+```
+
+Kind 不同的 Step 权重为 `noMatch`，同名的工具 Step 为 `preferredMatch`，其他同 Kind 组合为 `regularMatch`。消息对齐只需要区分是否允许配对。`align` 从后往前为每个后缀计算得分，在跳过基线、跳过候选和配对之间保留最优结果。回溯时从靠前下标依次寻找能够维持最优得分的配对，选定后再从它的后面继续。任一边为空时直接返回，矩阵预算无需扣减。
+
+测试中的基线序列有一个异名工具、两个同名工具，最后是一条模型调用。候选有一个同名工具与两条模型调用。配对 `[(1,0), (3,1)]` 先满足同名优先，再在两个同名工具中选择早的一个。其参数差异随后才使对应结果成为 `modified`，完整顺序为 `removed → modified → removed → unchanged → added`。 [算法实现](../../diff/align.go) · [确定性对齐测试](../../diff/compare_test.go)
+
+### 字段路径与比较时机（`diff/compare.go`）
+
+初始配置决定比较的起点，该层差异保存在 `ConditionChanges`。例如系统提示不同而执行过程一致，报告仍可以说明输入条件发生了变化。后续请求的设置只有在至少一侧相对自己的上一轮发生变化时才再次比较，这样持续存在的初始差异不会使每一轮执行都被标为修改。最终结果、录制状态与指标也有各自的观测和比较条件。
+
+| 报告部分 | 比较内容与观测边界 |
+| --- | --- |
+| `ConditionChanges` | 比较 Run 输入、Agent 类型与版本及 JSON 配置。两侧均有首个可观测 Model Step 时，再比较模型名、生成参数、有序工具定义和初始消息。 |
+| `StepDiffs` | 成对 Step 比较 `Step.Status()`。Model Step 比较本轮变化的请求设置、消息历史及可观察响应。Tool Step 比较工具名、输入及可观察输出。两侧均有 Finished 时才比较响应、输出和执行错误的 Kind/Code。 |
+| `RunResultChanges` | 两侧均有 `FinishedAt` 时比较 Run 状态、输出消息和执行错误的 Kind/Code。录制错误由完整性报告负责。 |
+| `RecordingIntegrityChanges` | `changed` 表示录制状态或录制错误 Kind/Code 不同。`tail_not_observed` 标记录制未完成的一侧，`unpaired_call` 指向该侧仍为 `pending` 的调用，`not_observed` 表示该侧缺少对方的尾部步骤，定位指向实际观察到的步骤。 |
+| `Metrics` | 保存两侧 Run 耗时与 Token 覆盖摘要，并列出耗时或 Usage 有差异的成对步骤。 |
+
+| 字段路径 | 比较规则 |
+| --- | --- |
+| `run.input`、`run.agent_type`、`run.agent_version`、`run.config` | 依此顺序比较。前三项直接比较字符串，Config 用 JSON 语义。 |
+| `model_input.model`、`model_input.parameters.*` | 参数包括 `temperature`、`top_p`、`max_tokens` 和 `tool_choice`。两侧首个请求的差异进入条件。后续配对中，至少一侧的字段相对该侧上一条 Model 请求有变化时才比较两侧当前值。两侧当前值相等时不产生差异。 |
+| `model_input.tools.length`、`model_input.tools[i].{name,description,parameters}` | 按工具定义切片的顺序和下标比较。工具定义的 `parameters` 使用 JSON 语义。 |
+| `model_input.messages[i]` 及其下级路径 | 整条增删只给消息路径。替换时比较 `role`、`content`、`tool_calls.length`、`tool_calls[j].name` 与 `tool_calls[j].arguments`，结合消息历史决定报告下标。 |
+| `status`、`tool_name`、`tool_input`、`tool_output` | `status` 来自 `Step.Status()`。Tool Step 按名称、JSON 输入顺序比较，有完成事实时才比较 JSON 输出。 |
+| `model_output.finish_reason`、`model_output.message.*` | Model 响应用与请求消息相同的业务字段拆分，保留 Response 的 Role 和 FinishReason 变化。Usage 进入指标。 |
+| `error.kind`、`error.code`、`run.error.kind`、`run.error.code` | 调用错误和 Run 执行错误分别按 Kind、Code 比较，缺失一侧的摘要为 `unset`。 |
+| `run.status`、`run.output`、`run.output.*` | 两侧有 Run 结束事实时比较。两边都有输出，按 Message 字段比较。有且仅有一侧输出时，报告 `run.output` 的 `message` 和 `unset`。 |
+| `run.recording_status`、`run.recording_error.kind`、`run.recording_error.code` | 产生 `RecordingIntegrityChanges` 的 `changed` 条目，独立于 `RunResultChanges`。 |
+
+`compareFields` 对双侧路径的并集排序，按路径字典序输出字段变化。`compareErrors` 固定先 Kind 后 Code。普通单值用 `compareValue`，报告路径由比较器预设。跨 Run 的 `ToolCall.ID` 和工具结果消息的 `ToolCallID` 不进入消息字段或匹配键。报告以 `Source.RunID` 定位 Run，以 `StepLocation` 的 CallID、Sequence 和时间定位 Step。 [字段比较](../../diff/compare.go) · [字段来源](../../diff/input.go)
+
+### 消息历史与差异去重（`diff/messages.go`）
+
+模型每次请求都携带消息历史，因此上一轮已报告的差异会自然出现在下一轮的请求体中。追加新消息时，只比较新后缀即可说明本轮变化。如果历史被裁剪或改写，同一个差异可能换到新的下标。`messageHistory` 在这种情况下从完整序列重新对齐，并结合已报告的替换关系及出现次数，保留真正新发生的修改。
+
+```go
+type pairKey struct {
+    left, right string
+}
+
+type messageEdit struct {
+    kind        Classification
+    key         pairKey
+    path        string
+    left, right map[string]value
+}
+
+type messageHistory struct {
+    budget      int
+    left, right *request
+    observed    map[pairKey]int
+}
+
+func messageEdits(left, right []message, leftStart, rightStart int, budget *int, previous map[pairKey]int) ([]messageEdit, error)
+func (e messageEdit) changes(dst []FieldChange, prefix string) []FieldChange
+func (h *messageHistory) initial(dst []FieldChange, left, right *request) ([]FieldChange, error)
+func (h *messageHistory) compare(dst []FieldChange, left, right *request) ([]FieldChange, error)
+```
+
+1. `initial` 比较两侧首个 Model 请求的全部消息，将差异写入 `ConditionChanges`，并初始化已观察差异的次数和消息矩阵预算。只有一侧有 Model 请求时，初始消息没有可比对象。
+2. `compare` 遇到双方都是各自首条请求的配对时跳过历史比较，初始消息已由 `initial` 处理。后续配对只有在两侧各自的上一条请求恰好为上一轮已比较的请求，且当前历史都保留各自前缀时，才从 `appendFrom` 开始比较新增后缀。追加路径可以报告与早先内容相同的新出现的差异。
+3. 发生裁剪、重组、改写或对齐跨过某侧 Model Step 时，从两侧下标 `0` 回退到完整历史比较。`messageEdits` 先跳过相同前缀，再以规范化 `message.key` 寻找相同消息的 LCS。在两个匹配点之间，如果存在此前报告的替换关系，再做一次 LCS 以维持这些关系的配对。
+4. 剩余未匹配区间按顺序把双侧消息配成替换，其余单侧消息记为增删。替换和删除使用基线下标，新增使用候选下标。路径使用整条请求里的下标，即使只比较新增后缀也是如此。
+5. 完整历史比较以 `pairKey` 统计本轮差异的出现次数，每个关系只报告超过已记录次数的部分，最后用本轮统计替换历史统计。因此同一替换关系下标移动后可保持抑制，已经消失的关系再次新增时可见。 [消息对齐实现](../../diff/messages.go)
+
+已有测试从双方相同的 `[prompt, context]` 开始。第二轮各自追加 `A` 与 `B`，同时候选换模型，产生 `model_input.model` 和 `model_input.messages[2].content`。第三轮双方都追加 `shared`，步骤保持 `unchanged`。第四轮基线删除 `context`，候选将 `shared` 改写，重新对齐后报告 `messages[1]` 删除和 `messages[2].content` 变化，而已报告的 `A/B` 关系被保留。第五轮共同追加 `end`，步骤再次保持 `unchanged`。 [消息裁剪与改写测试](../../diff/compare_test.go)
+
+## 不完整录制、分歧与指标
+
+`pending` 表示调用开始已被记录，所以仍可以比较它的输入及状态。比如一侧已经成功而另一侧仍 pending，报告可以在这个步骤标出状态差异，并据此定位首个分歧。缺少的 Finished 使输出、错误和完成时间仍然未知，比较器会跳过相应的结果字段。
+
+单侧步骤的判断取决于后续证据。若两边在后面重新配对，中间的单侧步骤可标为增删。若已经到最后的配对点，对侧录制完整时仍可判定增删。对侧录制不完整时，尾部步骤只反映在 `not_observed`。Run 的最终状态、输出和执行错误也要等两边都观察到结束事实才能比较。 [不完整轨迹处理](../../diff/compare.go)
+
+```go
+func (r *DiffReport) compareConditions(left, right recording.Run, a, b preparedTrace, history *messageHistory) error
+func (r *DiffReport) compareResult(left, right recording.Run, a, b *message)
+func (r *DiffReport) recordLocations(t inspect.Trace, side string, protect func(string) string) []*StepLocation
+func (r *DiffReport) addSingleSteps(left, right []*StepLocation, canRemove, canAdd bool)
+func (r *DiffReport) compareStep(left, right inspect.Step, a, b preparedStep, here, there *StepLocation, history *messageHistory) error
+```
+
+| 观测情形 | `StepDiffs` | `RecordingIntegrityChanges` |
+| --- | --- | --- |
+| 两侧都有同一配对位置，候选缺 Finished | 比较 `status` 与可见输入。输出和错误留空，分类由已知变化决定。 | `unpaired_call` 指向候选的 Started。 |
+| 基线有单侧 Step，后面还有配对点 | `removed`，即使候选录制在更后面中断。候选独有位置执行对称的 `added` 规则。 | 录制状态与其他观测缺口仍独立报告。 |
+| 基线有单侧尾部 Step，候选录制完整 | `removed`。 | 无该位置的额外观测缺口。 |
+| 基线有单侧尾部 Step，候选录制不完整 | 该位置进入完整性报告。 | `not_observed` 的 `side` 为 `candidate`，`step` 指向基线实际观察到的位置。反方向使用 `baseline`。 |
+| 某侧的录制状态不是 `complete` | 已观察到的步骤继续按对齐规则处理。 | `tail_not_observed` 标记该侧。即使 Run 有 `FinishedAt`，录制失败仍会保留此标记。 |
+
+`recordLocations` 先收集基线位置，再收集候选位置；位置来自原始 Step，标识文本经过保护。完整性条目先列录制状态和录制错误字段，再列各侧的 `tail_not_observed` 与 `unpaired_call`，最后列对齐时发现的 `not_observed`。如果没有任何配对点，则两侧所有单侧位置都使用尾部的对侧完整性规则。 [条目生成顺序](../../diff/compare.go)
+
+`Run.Status` 与 `Run.RecordingStatus` 独立。已有结束事实的失败 Run 可以与成功 Run 产生 `run.status`、`run.output` 和 `run.error.*` 差异，而没有录制完整性差异。任一侧缺少 `FinishedAt` 时，整个 `RunResultChanges` 保持为空。两侧都有结束事实但录制失败时，已知的 Run 结果仍可比较。 [不完整录制与失败 Run 测试](../../diff/compare_test.go)
+
+`FirstDivergence()` 优先返回 `StepDiffs` 中首个 `Modified`、`Added` 或 `Removed` 的零基下标。没有这样的 Step 且存在 `RunResultChanges` 时返回 `RunResult: true`，其余情况返回 `nil`。`ChangeCount()` 累加有变化的 Step 数，以及条件、运行结果和录制完整性的条目数。一个 Step 即使改动多项字段也只计一次，指标变化不计入。 [派生方法](../../diff/report.go)
+
+```go
+type RunMetrics struct {
+    Duration *time.Duration
+    Tokens   inspect.TokenUsageSummary
+}
+
+type StepObservations struct {
+    Duration *time.Duration
+    Usage    *agentscope.Usage
+}
+
+type StepMetrics struct {
+    Baseline              *StepLocation
+    Candidate             *StepLocation
+    BaselineObservations  StepObservations
+    CandidateObservations StepObservations
+}
+
+type Metrics struct {
+    Baseline  RunMetrics
+    Candidate RunMetrics
+    Steps     []StepMetrics
+}
+```
+
+Run 指标复用 `Trace.Summary()`，Token 保留 `complete`、`partial`、`unavailable` 三种覆盖状态和已知总数。单步 `Duration` 和 `Usage` 为 `nil` 时表示未知，JSON 耗时字段 `duration_ns` 使用纳秒。只有至少一项观测值不同的成对步骤才进入 `Metrics.Steps`。 [指标比较](../../diff/compare.go) · [覆盖统计](../../inspect/trace.go)
+
+| 指标 | 来源与序列化 |
+| --- | --- |
+| `Metrics.Baseline`、`Metrics.Candidate` | 各自复用 `Trace.Summary()` 的耗时及 Token 摘要，即使相同也保留两份。Run 的 `FinishedAt` 缺失时，`duration_ns` 为 `null`。实际耗时是零时输出 `0`。 |
+| `Tokens.ReportedCalls` | 成功且有 `ModelOutput.Usage` 的已观测 Model Step 数，Prompt、Completion、Total 分别汇总。 |
+| `Tokens.MissingCalls` | 已观测的 Model Step 因 pending、失败或缺失 Usage 而无法统计的次数。未知尾部没有已观测 Step，也不会计入缺失次数。 |
+| `Tokens.Status` | 零次上报为 `unavailable`，已上报且无缺失为 `complete`，其余为 `partial`。这里的 `complete` 只描述已观测 Model Step 的 Usage 覆盖。 |
+| `Metrics.Steps` | 仅针对成对步骤。耗时或 Usage 欠缺时用 `null`，和已知零值有别。两侧都缺失时相等，双方有值时按值比较。每条保留 `baseline_observations` 和 `candidate_observations`，以及两侧定位。 |
+
+变化的单步耗时、Usage 或覆盖率不会改变 `StepDiff.Classification`。例如模型响应完全相同但 Usage 从缺失变为已上报，该步仍可为 `unchanged`，同时进入 `Metrics.Steps`。 `ChangeCount()` 和 `FirstDivergence()` 都与该指标条目无关。 [指标测试](../../diff/compare_test.go)
+
+## 合成样本的比较结果
+
+合成样本跟踪了两次 `lookup` 调用和一次候选侧的录制中断，适合检查第一个差异与观测缺口如何同时呈现。下面是仓库样本的命令入口。当前文件直接运行会在 Loader 校验基线摘要时失败。表中结果来自消除格式化空白后可正常读取的临时载荷。 [基线样本](../../testdata/diff-baseline.json) · [候选样本](../../testdata/diff-candidate.json)
+
+```bash
+go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
+```
+
+| 对齐位置 | 基线 Sequence | 候选 Sequence | 实际结果 |
+| --- | --- | --- | --- |
+| `Step 1`，模型调用 | `2..3` | `2..3` | `unchanged`，默认文本折叠，完整 JSON 保留。 |
+| `Step 2`，第一次 `lookup` | `4..5` | `4..5` | `modified`，`tool_input` 和 `tool_output` 变化。`FirstDivergence.StepIndex` 为 `1`，文本标为 `First Divergence`。 |
+| `Step 3`，第二次 `lookup` | `6..7` | 只有 `6` | `modified`，只报告 `status` 变化。候选定位无 Finished，同时报告 `unpaired_call`。 |
+| 基线最后一条 Model Step | `8..9` | 尾部未观测 | `not_observed`，`side` 为 `candidate`。此条出现在录制完整性报告。 |
+
+样本的 `change_count` 为 `8`，由两个变化的 Step 和六条完整性变化组成。六条分别是录制状态、录制错误 Kind、录制错误 Code、候选尾部未观测、第二次工具调用未配对以及基线末尾 Model Step 在候选侧未观测。双方初始条件相同，候选又缺少 Run 结束事实，所以 `condition_changes` 和 `run_result_changes` 均为空。
+
+基线 Run 耗时 `1,000,000,000 ns`，候选耗时为 `null`。双方只收到一次 Usage，Token 总数同为 `12`。基线观察到两次模型调用，其中一次没有 Usage，覆盖为 `partial`。候选只观察到一次且该次有 Usage，覆盖为 `complete`。这与候选的 `RecordingStatus == failed` 可以同时成立。`metrics.steps` 只包含第二次工具调用，基线耗时 1 秒，候选缺少结束时间。
+
+## 包位置
+
+```text
+diff/report.go        — 比较的公开类型、JSON 契约、FirstDivergence 与 ChangeCount
+diff/input.go         — 来源校验、Trace 事件重建、字段和值预处理
+diff/align.go         — 通用加权 LCS 和资源限制
+diff/messages.go      — 消息编辑计算、历史追加和回退
+diff/compare.go       — 对齐路径、语义比较、录制完整性与指标的报告组装
+diff/compare_test.go  — 合成 Trace 和算法边界测试
+internal/jsonvalue/   — Diff 与 Replay 共用的 JSON 解析、比较和摘要
+```
+
+## M2.2 实现与验证
+
+### P2 实现与测试覆盖
+
+| 工作记录 | 当前实现与可核查证据 |
+| --- | --- |
+| P2.1 · 输入、JSON 与保护 | `validateInput`、`validateTrace`、`businessJSON`、`internal/jsonvalue`。`TestRejectInvalidAndBoundedInputs` 覆盖诊断格式、重复 CallID 和非法工具定义 JSON。`TestExecutionChangesUseSemanticJSONAndIgnoreIdentifiers` 覆盖对象键序、数组换序、大整数、负零和不同调用 ID。`TestReportDoesNotExposePayloadsOrCredentials` 检查报告中的假凭证、业务文本和配置值。 [Diff 测试](../../diff/compare_test.go) · [Replay 测试](../../replay/matcher_test.go) |
+| P2.2 · 确定性 Step 对齐 | `align` 与 Compare 的 Kind/工具名权重。`TestAlignmentOrderAndToolPreference` 核对同名优先、重复同名时的下标选择、Model/Tool 换位及多次运行稳定性。千步对千步的矩阵上限由输入校验测试验证。 [对齐实现](../../diff/align.go) · [对齐测试](../../diff/compare_test.go) |
+| P2.3 · 字段、消息历史与指标 | `prepareTrace`、`messageHistory`、`compareConditions`、`compareStep`、`compareResult`。`TestConditionsAndMetricsDoNotCauseDivergence` 覆盖自比、初始 Prompt、配置缺省与 `null`、初始工具定义及单独的 Usage/时间变化。`TestHistoryAppendAndRewrite` 覆盖后续模型设置、历史追加、裁剪、改写和重复抑制。 [Diff 测试](../../diff/compare_test.go) |
+| P2.4 · 不完整录制与展示 | `recordLocations`、`addSingleSteps`、`FirstDivergence`。`TestIncompleteTailAndKnownFailure` 同时验证有后续配对点的删除、仅尾部未知时不产生首个分歧、pending 状态和失败 Run 的结果分类。样本可核对文本的先后标记和 JSON 的实际下标。 [Diff 测试](../../diff/compare_test.go) · [离线 CLI 测试](../../cmd/agentscope/diff_test.go) |
+| P2.5 · CLI、来源与验收 | `diffSource.load` 与 `runDiff`。`TestDiffOffline` 给 CLI 注入假凭证，核对文本收起、展开、完整 JSON 和错误状态码。`TestMySQLCLI` 录制两个输出不同的 Run，验证数据库双来源及两种混合顺序，期望首个分歧定位 Run 结果，然后按本次生成的 Run ID 清理两张表。 [离线 CLI 测试](../../cmd/agentscope/diff_test.go) · [MySQL CLI 测试](../../cmd/agentscope/mysql_test.go) |
+
+### 已知问题与待确认事项
+
+**三个文件样本的 Payload 与保存的摘要不匹配。** 当前两份 Diff 样本和 M2.1 的 `snapshot-v1.json` 均能解析为 JSON，直接交给 Loader 时却无法通过摘要校验。在内存中用 `json.Compact` 去除格式化空白后，三个文件均可通过 Loader 校验，其中两份 Diff 样本可继续比较。样本适合用 `WriteReplaySnapshot` 统一生成，确保载荷与摘要来自同一次序列化。文件修正仍待实施。 [摘要验算和 Writer](../../snapshotfile/file.go) · [版本样本测试](../../snapshotfile/file_test.go) · [离线 CLI 测试](../../cmd/agentscope/diff_test.go)
+
+**未结束的 Trace 能携带最终输出通过校验。** 对两条 `RunRunning` 且 `FinishedAt == nil` 的轨迹，只给候选填入合法的 `Run.Output`，`Compare` 会成功返回，且没有 Run 结果变化和首个分歧。原因是输入校验没有构造结束事件，共享结构检查也接受这组状态和字段，运行结果比较则以结束时间作为门槛。若收紧这一契约，适合在 `Snapshot.Validate` 的 `RunRunning` 分支统一约束最终结果字段，使各读取入口采用相同规则。实施前仍需核对已有录制是否包含这种字段组合。 [Trace 校验](../../diff/input.go) · [Run 边界校验](../../recording/snapshot.go) · [结果比较](../../diff/compare.go)
+
+**设计草案的页首状态仍为 P2 待实施。** 工作记录及当前代码已经包含 Go API、CLI 和样本。当前的 `Subsequent Difference` 只表示执行顺序，因果级联判定与并行 `ToolCallGroup` 仍属于后续设计。 [M2 设计草案](./M2设计草案.md) · [M2.2 工作记录](../work%20record/工作记录%20M2.2.md)
+
+### 验证范围
+
+2026-12-10 的验证中，`go vet ./...` 通过。`go test -count=1 ./...` 中，`TestDiffOffline` 和 `TestLoadVersionOneSample` 因摘要不匹配失败。通过临时程序压缩样本并运行 Loader、`inspect.Build` 与 `diff.Compare` 后，确认首个分歧的零基下标为 `1`，变化总数为 `8`，基线与候选 Token 覆盖分别为 `partial` 和 `complete`。文中的 Go 调用示例已经通过临时测试，覆盖正常比较、诊断文件拒绝及无效文件的错误传播。 [离线 CLI 测试](../../cmd/agentscope/diff_test.go) · [版本样本测试](../../snapshotfile/file_test.go)
+
+此次验证未配置 `AGENTSCOPE_MYSQL_TEST_DSN`，`TestMySQLCLI` 跳过。MySQL 的测试代码覆盖数据库双来源和两种混合顺序，M2.2 工作记录中的历史验收使用独立 MySQL 8.0.46。 [MySQL CLI 测试](../../cmd/agentscope/mysql_test.go) · [M2.2 验收记录](../work%20record/工作记录%20M2.2.md#验收记录)
+
+# 第十二层：查询、检查、导出与比较入口（`cmd/agentscope/`）
+
+`cmd/agentscope` 处理已有数据。排查一次差异时，先用 `runs` 按时间和运行状态定位两条录制，再用 `diff` 得到分歧所在的 Step。报告中的 Run ID 与 Sequence 可以回到 `inspect` 查找已有明细。需要跨环境比较时，`export` 可以把一个数据库 Run 导出为 Replay Snapshot。启动新 Run 或执行重放仍走第七层的 `cmd/demo`。
 
 ## 命令与来源
 
@@ -1771,10 +2178,11 @@ flowchart TD
 | `agentscope inspect snapshot <path>` | 打开本地 Replay Snapshot 或 Diagnostic Export，经 Loader 校验后离线检查；支持同一组展示选项，不需要 MySQL DSN。 |
 | `agentscope export run <run-id> --format replay` | 从 MySQL 读取 Snapshot，导出原始 Replay 文件；可选 `--out`、`--json`，不接受诊断处理选项。 |
 | `agentscope export run <run-id> --format diagnostic` | 从 MySQL 导出经保护的 Diagnostic 文件；可选 `--out`、`--policy`、`--truncate-policy`、`--max-text-bytes` 和 `--json`。 |
+| `agentscope diff (run ID \| snapshot PATH) (run ID \| snapshot PATH)` | 第一组来源为基线，第二组为候选。两边独立选择 MySQL Run 或本地 Replay Snapshot，支持 `--json` 与 `--show-unchanged`。 |
 
-`--from` 为包含的 RFC3339 时间下界，`--to` 为不包含的上界；CLI 默认 `--limit 20`。`--cursor` 是 `RunCursor` 的 JSON 经 Base64 URL 无填充编码后的文本；它不是数据库原生游标，也不单独携带原筛选条件。`runs --json` 返回 `runs` 列表和可选的字符串 `next_cursor`，CLI 会对摘要中的可能凭证文本做保护；未转义的游标 ID 若包含凭证则拒绝输出游标。
+`runs` 默认每页取二十条，`--from` 和 `--to` 使用 RFC3339 时间，语义为左闭右开。JSON 响应在有下一页时返回 `next_cursor`。CLI 将最后一条已返回记录的 `RunCursor` 编成不带填充的 Base64 URL 字符串。下一次请求需要另行传入相同的原始筛选条件。输出列表先保护摘要字段，若游标 ID 被判定含凭证，命令也会拒绝输出游标。
 
-`--policy` 与 `--truncate-policy` 指向 JSON 策略文件，结构为 `{"rules":[{"target":"...","path":"..."}]}`；前者选择自定义脱敏节点，后者选择额外文本截断节点。命令行解析先检查策略 JSON 和规则合法性，再读取 Snapshot。`--max-text-bytes 0` 仅关闭可配置的文本截断，强制凭证保护仍执行。选项可放在来源、Run ID 或路径之后；`--json` 只改变输出格式，不绕开保护逻辑。
+Inspect 与诊断导出在读取 Snapshot 前解析展示策略。`--policy` 指定脱敏，`--truncate-policy` 指定额外截断，两类文件使用 `{"rules":[{"target":"...","path":"..."}]}` 的结构。`--max-text-bytes 0` 关闭可配置截断，强制凭证保护仍会执行。位置参数之后也可放置选项。文本与 JSON 由同一份受保护的数据生成。
 
 ## 数据库配置与输出错误
 
@@ -1787,15 +2195,15 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int
 func connect(ctx context.Context) (*mysqlstorage.Recorder, func(), error)
 ```
 
-MySQL 命令先取环境变量 `AGENTSCOPE_MYSQL_DSN`，未设置时读取项目根目录 `.env`；空 DSN、无效格式或缺少数据库名作为配置错误。CLI 用 `sql.OpenDB` 装配 MySQL Recorder 并由调用方关闭连接。`inspect snapshot <path>` 只打开本地文件，无需数据库连接或 API Key。
+有数据库来源的命令先查 `AGENTSCOPE_MYSQL_DSN`，环境变量未设置时读取项目根目录的 `.env`。空 DSN、格式无效和缺少库名都按配置错误处理。有效配置交给 `sql.OpenDB`，命令结束后关闭连接。只有文件来源的 Inspect 和 Diff 从 Reader 开始工作，因此无需数据库配置，也无需模型凭证。
 
 | 退出码 | 实际语义 |
 | --- | --- |
-| `0` | 命令成功；无查询结果也是成功，文本输出 `No runs found`。 |
+| `0` | 命令成功。查询无结果时文本输出 `No runs found`。Diff 比较成功时返回 `0`，包括发现差异的情况。 |
 | `2` | 参数、选项或配置错误，包括非法筛选、时间、游标及策略配置。 |
-| `3` | 文件读取、数据库访问、导出 I/O 或其他执行错误。 |
+| `3` | 文件读取、数据库访问、导出 I/O 或其他执行错误。Diff 拒绝诊断文件、遇到结构错误或触发资源上限时也返回 `3`。 |
 
-错误写到 stderr 前调用 `snapshotfile.ProtectText` 处理已知凭证模式及明确收集的环境变量、`.env` 中的凭证值。Inspect 的人类可读输出和 JSON 输出都基于 `inspect.Report`；导出命令的文本或 JSON 回执只含格式和受保护路径。
+顶层 `run` 在写入 stderr 前保护错误文本，查找内置凭证模式和从环境变量或 `.env` 收集的值。Inspect 的详细输出采用 `inspect.Report`，导出的回执只需要格式与受保护的路径。 [CLI 分发](../../cmd/agentscope/main.go) · [CLI 配置](../../cmd/agentscope/options.go)
 
 ## export 的文件提交边界（`cmd/agentscope/export.go`）
 
@@ -1803,13 +2211,56 @@ MySQL 命令先取环境变量 `AGENTSCOPE_MYSQL_DSN`，未设置时读取项目
 func atomicWrite(path string, write func(io.Writer) error) error
 ```
 
-未传 `--out` 时导出到 `.agentscope/snapshots/`，该目录在 Git 忽略规则中；默认文件名为 `run-<id>.<format>.json`，不适合作为文件名的 ID 会先转为 SHA-256 十六进制串。CLI 在目标所在目录创建临时文件，调用相应 Writer，执行 `Sync`、`Close`，最后以 `os.Rename` 提交；写入、同步或关闭失败时清理临时文件。调用方指定 `--out` 时目标父目录须已存在。
+文件 Writer 接收任意 `io.Writer`，能在写入前准备好完整数据，但设备写入失败时仍可能留下部分字节。CLI 在目标目录创建临时文件，等 Writer、`Sync` 和 `Close` 都成功后，才用 `os.Rename` 提交正式路径。中途失败会清理临时文件。这样可以在写入原始数据或处理后数据时使用相同的文件提交过程。 [文件 Writer](../../snapshotfile/file.go) · [CLI 文件提交](../../cmd/agentscope/export.go)
 
-文件 Writer 只保证预写入校验失败时目标 `io.Writer` 未收到字节；CLI 的同目录临时文件处理把这一点扩展到文件路径提交。原始 Replay 文件仍可能包含业务敏感值，默认目录与 `.gitignore` 为本地误提交提供保护，不替代按内容配置诊断脱敏策略。
+默认目录是被 Git 忽略的 `.agentscope/snapshots/`，默认名为 `run-<id>.<format>.json`。包含不安全字符、过长或被识别含凭证的 ID 会转成 SHA-256 十六进制串。传入 `--out` 时，目标父目录必须已经存在。第九层定义 Replay 文件值的保留规则和诊断文件的展示保护。
 
 ## 当前阶段与后续设计
 
-M2.1 的 Run 查询、文件快照、Trace Inspect 与 CLI `runs` / `inspect` / `export` 已有实现及工作记录。M2.2 的 Diff Engine、M2.3 的 Evaluator、M2.4 的 Regression Suite 和对应 CLI 命令仍见 [M2设计草案](./M2设计草案.md) 与 [里程碑二](../milestones/里程碑二-轨迹检查对比与回归评估.md)；本文不为未实现阶段写伪造的 Go 类型或函数签名。
+当前入口包括 M2.1 的 Run 列表、快照读写和 Inspect，以及 M2.2 的 Diff。M2.3 的 Evaluator 与 `eval`、M2.4 的 Regression Suite 与 `test` 仍在设计中。 [M2 设计草案](./M2设计草案.md) · [里程碑二](../milestones/里程碑二-轨迹检查对比与回归评估.md)
+
+## diff 的来源装配与输出（`cmd/agentscope/diff.go`）
+
+```go
+type snapshotReader interface {
+    Snapshot(context.Context, string) (recording.Snapshot, error)
+}
+
+type diffSource struct{ kind, reference string }
+
+func parseDiffSource(kind, reference string) (diffSource, error)
+func (s diffSource) load(ctx context.Context, store snapshotReader) (diff.Input, error)
+func loadSnapshotFile(ctx context.Context, path string) (snapshotfile.LoadedSnapshot, error)
+func runDiff(ctx context.Context, args []string, out io.Writer) error
+func printDiff(out io.Writer, r diff.DiffReport, showUnchanged bool) error
+```
+
+Diff 先解析基线和候选四个位置参数，再为两侧选择读取路径。MySQL 来源返回原始 Snapshot，文件来源由共享的 `loadSnapshotFile` 保留 Loader 确认的格式。二者经过 `inspect.Build` 后形成 `diff.Input`。此后由比较器验证来源与执行语义，CLI 接收完整结果再选择文本或 JSON。 [CLI 比较](../../cmd/agentscope/diff.go) · [共享文件加载](../../cmd/agentscope/inspect.go)
+
+| 函数或入口 | 处理过程 |
+| --- | --- |
+| `run` | 顶层帮助列出 `diff` 的双来源语法。向 `runDiff` 传递子命令参数。`usageError` 映射为 `2`，其余错误映射为 `3`。写入 stderr 前统一执行凭证保护。 |
+| `parseFlags` / `parseDiffSource` | 除选项外要求四个位置参数。Run ID 非空、无首尾空白且最多 255 字节。文件路径只要求去掉首尾空白后仍非空，传给 `os.Open` 的是原路径。来源名称固定为 `run` 与 `snapshot`。 |
+| `diffSource.load` | `run` 调用 `Snapshot(ctx, id)`，`snapshot` 打开文件交给 `Loader.Load`。二者都调用 `inspect.Build`，再把 `LoadedSnapshot.Format` 传到 `diff.Input`。CLI 为加载错误补上 `baseline:` 或 `candidate:`。 |
+| `loadSnapshotFile` | 打开文件，调用默认 `snapshotfile.Loader{}.Load(ctx, file)` 并关闭文件。Inspect 和 Diff 共用加载入口，Inspect 继续支持对 Diagnostic Export 生成受保护展示。 |
+| `runDiff` | 两组来源都合法后才装配连接，任一侧为 Run 时只装配一次 Reader。先加载基线，再加载候选，随后比较。成功报告生成后才开始 stdout 写入。 |
+| `credentials` | 收集环境变量和项目根目录 `.env` 中的已知凭证值，包含 MySQL DSN 值及能解析出的密码。值随 `diff.Options.Credentials` 传入比较器，也用于 stderr 的保护。 |
+| `printDiff` | 依次输出来源和总数、条件、变化 Step、Run 结果、完整性与指标。各细节按 JSON 序列化后输出在对应文本标签下。缺少首个分歧时，末尾输出 `First Divergence: none`。 |
+
+`--json` 和 `--show-unchanged` 可放在位置参数前后，`--` 后面的部分按位置参数解释。Diff 只支持这两个选项，Inspect 和诊断导出使用的保护选项在此会被拒绝。数据库配置错误与实际读取错误分别使用 `2` 和 `3`。Loader 可以打开结构有效的 Diagnostic Export，随后 `Compare` 根据格式拒绝把它用于业务值比较。 [选项解析](../../cmd/agentscope/options.go) · [错误分发](../../cmd/agentscope/main.go) · [Diff CLI](../../cmd/agentscope/diff.go)
+
+两侧共用同一 Reader 时仍各自调用 `Snapshot`，每次只读事务仅保证本侧 Run 和事件一致。若有活动写入，两侧对应不同的读取时点。文件则先受单份 16 MiB 文件上限、Envelope、版本、摘要及 DTO 校验约束，再进入比较资源检查。Context 用于两条来源的读取过程，`Compare` 通过自身的步数和矩阵预算限制内存计算。 [MySQL Snapshot](../../internal/storage/mysql/snapshot.go) · [文件 Loader](../../snapshotfile/file.go) · [比较入口](../../diff/compare.go)
+
+命令成功执行时以 `0` 退出，即使报告里已有变化。脚本可以用 `change_count` 看变化总量，用 `first_divergence` 定位执行分歧，或者单独检查条件与录制完整性。`--json` 保留完整可判断对齐。默认文本只展开变化 Step，`--show-unchanged` 可显示其余配对，文本编号从一开始。如果首个分歧来自 Run 结果，文本会在结果段标注。后续变化的标签只描述先后顺序。
+
+来源、结构或预算错误会在开始写报告前返回，因此 stdout 中没有比较结果。已经开始输出后发生的 I/O 错误由写入方返回，调用方需要按退出码判断是否完整收到报告。 [文本与 JSON 输出](../../cmd/agentscope/diff.go) · [报告派生方法](../../diff/report.go) · [错误输出测试](../../cmd/agentscope/diff_test.go)
+
+```bash
+go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --show-unchanged
+go run ./cmd/agentscope diff run baseline-run-id run candidate-run-id --json
+go run ./cmd/agentscope diff run baseline-run-id snapshot testdata/diff-candidate.json
+go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json run candidate-run-id
+```
 
 ## 包位置
 
@@ -1818,5 +2269,6 @@ cmd/agentscope/main.go    — 子命令分发、帮助信息与退出码
 cmd/agentscope/runs.go    — 列表筛选、游标编码与文本/JSON 输出
 cmd/agentscope/inspect.go — MySQL/文件检查、受保护报告与文本/JSON 输出
 cmd/agentscope/export.go  — 格式选择、Writer 调用与临时文件提交
+cmd/agentscope/diff.go    — 双侧来源装配与 Diff 报告输出
 cmd/agentscope/options.go — MySQL 连接、凭证收集、参数和诊断策略
 ```

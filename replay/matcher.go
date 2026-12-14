@@ -1,12 +1,11 @@
 package replay
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"reflect"
 
 	"github.com/resonaaaaa/AgentScope/agentscope"
+	"github.com/resonaaaaa/AgentScope/internal/jsonvalue"
 )
 
 // Mismatch describes the first deviation using safe summaries of the values.
@@ -149,38 +148,16 @@ func numberSummary[T int | float64](value *T) string {
 func matchJSON(field string, expected, actual json.RawMessage, optional bool) *Mismatch {
 	want, wantSummary, wantValid := decodeJSON(expected, optional)
 	got, gotSummary, gotValid := decodeJSON(actual, optional)
-	if wantValid && gotValid && reflect.DeepEqual(want, got) {
+	if wantValid && gotValid && jsonvalue.Equal(want, got) {
 		return nil
 	}
 	return &Mismatch{Field: field, Expected: wantSummary, Actual: gotSummary}
 }
 
 func decodeJSON(data json.RawMessage, optional bool) (value any, summary string, valid bool) {
-	if optional && len(data) == 0 {
-		return struct{}{}, "unset", true
-	}
-	if !json.Valid(data) {
+	value, valid = jsonvalue.Parse(data, optional)
+	if !valid {
 		return nil, "invalid JSON", false
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
-		return nil, "invalid JSON", false
-	}
-	// Summaries use only the root type and size. JSON keys and values may contain secrets.
-	switch v := value.(type) {
-	case map[string]any:
-		summary = fmt.Sprintf("JSON object (%d fields)", len(v))
-	case []any:
-		summary = fmt.Sprintf("JSON array (%d items)", len(v))
-	case string:
-		summary = stringSummary(v)
-	case json.Number:
-		summary = "JSON number"
-	case bool:
-		summary = "JSON boolean"
-	case nil:
-		summary = "JSON null"
-	}
-	return value, summary, true
+	return value, jsonvalue.Summary(value), true
 }
