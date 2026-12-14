@@ -479,7 +479,20 @@ Replay Snapshot files preserve business data. Keep them private and protect copi
 
 Diagnostic exports and Inspect output protect recognizable credentials and truncate display text to 4096 bytes per field by default. Use `--policy PATH` for additional redaction and `--truncate-policy PATH` for additional text selection. Both accept a JSON object such as `{"rules":[{"target":"tool.output","path":"$.customer.email"}]}`. Choose policies appropriate to the business data before sharing. `replay.OpenFileSession` accepts Replay Snapshot files and checks their readiness for strict replay.
 
-The P1 CLI provides `runs`, `inspect` and `export`. Diff, Evaluator and Regression Suite are later M2 stages.
+## 10. Compare Recorded Traces
+
+```bash
+go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json
+go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
+go run ./cmd/agentscope diff run baseline-run-id run candidate-run-id
+go run ./cmd/agentscope diff run baseline-run-id snapshot testdata/diff-candidate.json --show-unchanged
+```
+
+The synthetic files exercise repeated `lookup` calls and a candidate recording that stopped during the second call. The completed call can be compared, the pending call remains visible, and the unobserved candidate tail is reported as a recording gap. File-to-file comparison runs offline. A `run` source uses `AGENTSCOPE_MYSQL_DSN`, and the two source types can be mixed in either order.
+
+Diff compares original Run data and Replay Snapshots. Use `inspect snapshot` to view Diagnostic Exports, whose transformed values cannot support exact comparison. The report shows field paths and safe summaries. Default text hides unchanged steps, `--show-unchanged` expands them, and JSON always includes the full comparable alignment. First Divergence identifies the earliest confirmed execution change. Subsequent Difference describes execution order. Conditions, metrics, and observation gaps are reported independently.
+
+Diff compares two recorded histories in memory. Replay matches incoming calls against a single recording and stops on the first mismatch. Diff exits with `0` after a successful comparison, including when differences exist. Invalid arguments or configuration return `2`. File, storage, structure, or alignment limit errors return `3`.
 
 ## License
 

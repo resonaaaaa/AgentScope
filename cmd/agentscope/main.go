@@ -21,7 +21,8 @@ func main() {
 	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
-const usage = "usage: agentscope runs | inspect (run ID | snapshot PATH) | export run ID --format (replay | diagnostic)"
+const usage = "usage: agentscope runs | inspect (run ID | snapshot PATH) | export run ID --format (replay | diagnostic)\n" +
+	"       agentscope diff (run ID | snapshot PATH) (run ID | snapshot PATH) [--json] [--show-unchanged]"
 
 func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -39,6 +40,8 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 			err = runInspect(ctx, args[1:], out)
 		case "export":
 			err = runExport(ctx, args[1:], out)
+		case "diff":
+			err = runDiff(ctx, args[1:], out)
 		default:
 			err = badArgs(usage)
 		}

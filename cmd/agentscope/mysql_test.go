@@ -1,4 +1,4 @@
-// Tests the P1 CLI with persisted fixtures and both export formats.
+// Tests query, inspect, export, and Diff against persisted MySQL fixtures.
 package main
 
 import (
@@ -31,6 +31,7 @@ func TestMySQLCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "p1-cli-" + time.Now().UTC().Format("20060102-150405.000000000")
+	candidate := id + "-candidate"
 	store, closeDB, err := connect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -49,8 +50,8 @@ func TestMySQLCLI(t *testing.T) {
 		defer cleanup.Close()
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		for _, query := range []string{"DELETE FROM execution_events WHERE run_id = ?", "DELETE FROM runs WHERE id = ?"} {
-			if _, err := cleanup.ExecContext(cleanCtx, query, id); err != nil {
+		for _, query := range []string{"DELETE FROM execution_events WHERE run_id IN (?, ?)", "DELETE FROM runs WHERE id IN (?, ?)"} {
+			if _, err := cleanup.ExecContext(cleanCtx, query, id, candidate); err != nil {
 				t.Error(err)
 			}
 		}
@@ -59,6 +60,12 @@ func TestMySQLCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.FinishRun(ctx, id, &agentscope.Message{Role: agentscope.RoleAssistant, Content: "saved answer"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StartRun(ctx, recording.Run{ID: candidate, AgentType: id, AgentVersion: "v1", Input: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishRun(ctx, candidate, &agentscope.Message{Role: agentscope.RoleAssistant, Content: "candidate answer"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	execute := func(args ...string) string {
@@ -79,6 +86,17 @@ func TestMySQLCLI(t *testing.T) {
 	replayPath, diagnosticPath := filepath.Join(dir, "replay.json"), filepath.Join(dir, "diagnostic.json")
 	execute("export", "run", id, "--format", "replay", "--out", replayPath)
 	execute("export", "run", id, "--format", "diagnostic", "--out", diagnosticPath)
+	for _, args := range [][]string{
+		{"diff", "run", id, "run", candidate, "--json"},
+		{"diff", "snapshot", replayPath, "run", candidate, "--json"},
+		{"diff", "run", candidate, "snapshot", replayPath, "--json"},
+	} {
+		got := execute(args...)
+		if !strings.Contains(got, `"first_divergence":{"run_result":true}`) || !strings.Contains(got, "run.output.content") ||
+			strings.Contains(got, "saved answer") || strings.Contains(got, "candidate answer") {
+			t.Fatalf("unexpected diff: %s", got)
+		}
+	}
 	t.Setenv(dsnKey, "")
 	if got := execute("inspect", "snapshot", replayPath); !strings.Contains(got, "saved answer") {
 		t.Fatal("offline file inspect omitted the answer")
