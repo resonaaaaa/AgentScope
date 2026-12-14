@@ -56,6 +56,9 @@ func (s Snapshot) validate() error {
 	last := events[len(events)-1]
 	switch run.Status {
 	case RunRunning:
+		if run.Output != nil || run.Error != nil {
+			return errors.New("running run has a final result")
+		}
 		if run.FinishedAt != nil || last.Kind == EventRunFinished || (run.RecordingStatus != RecordingPending && run.RecordingStatus != RecordingFailed) {
 			return errors.New("running run has inconsistent boundaries or recording status")
 		}

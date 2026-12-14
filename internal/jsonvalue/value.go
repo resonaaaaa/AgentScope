@@ -11,7 +11,7 @@ import (
 
 type unset struct{}
 
-// Parse decodes exactly one JSON value and preserves number literals.
+// Parse preserves number literals and rejects repeated keys in each object.
 func Parse(data []byte, optional bool) (any, bool) {
 	if optional && len(data) == 0 {
 		return unset{}, true
@@ -21,9 +21,48 @@ func Parse(data []byte, optional bool) (any, bool) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	var value any
-	err := decoder.Decode(&value)
-	return value, err == nil
+	return readValue(decoder)
+}
+
+func readValue(decoder *json.Decoder) (any, bool) {
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, false
+	}
+	switch token {
+	case json.Delim('{'):
+		object := make(map[string]any)
+		for decoder.More() {
+			token, err := decoder.Token()
+			key, ok := token.(string)
+			if err != nil || !ok {
+				return nil, false
+			}
+			if _, exists := object[key]; exists {
+				return nil, false
+			}
+			value, ok := readValue(decoder)
+			if !ok {
+				return nil, false
+			}
+			object[key] = value
+		}
+		_, err := decoder.Token()
+		return object, err == nil
+	case json.Delim('['):
+		array := make([]any, 0)
+		for decoder.More() {
+			item, ok := readValue(decoder)
+			if !ok {
+				return nil, false
+			}
+			array = append(array, item)
+		}
+		_, err := decoder.Token()
+		return array, err == nil
+	default:
+		return token, true
+	}
 }
 
 // Equal compares parsed values. Call NormalizeNumbers first for numeric value equality.

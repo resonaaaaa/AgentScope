@@ -132,6 +132,8 @@ func TestMatchToolCallJSONSemantics(t *testing.T) {
 		{"number and string", `{"id":1}`, `{"id":"1"}`, false},
 		{"null versus absent field", `{"id":null}`, `{}`, false},
 		{"trailing JSON value", `{}`, `{} {}`, false},
+		{"duplicate key", `{"id":2}`, `{"id":1,"id":2}`, false},
+		{"escaped duplicate in array", `[{"id":1,"\u0069d":2}]`, `[{"id":2}]`, false},
 		{"malformed expected JSON", `{"id":`, `{}`, false},
 		{"identical malformed JSON", `{"id":`, `{"id":`, false},
 		{"missing arguments", "", "", false},

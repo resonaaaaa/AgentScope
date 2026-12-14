@@ -22,7 +22,8 @@ func main() {
 }
 
 const usage = "usage: agentscope runs | inspect (run ID | snapshot PATH) | export run ID --format (replay | diagnostic)\n" +
-	"       agentscope diff (run ID | snapshot PATH) (run ID | snapshot PATH) [--json] [--show-unchanged]"
+	"       agentscope diff (run ID | snapshot PATH) (run ID | snapshot PATH) [--json] [--show-unchanged]\n" +
+	"       agentscope eval (run ID | snapshot PATH) --rules PATH [--json]"
 
 func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -42,6 +43,12 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 			err = runExport(ctx, args[1:], out)
 		case "diff":
 			err = runDiff(ctx, args[1:], out)
+		case "eval":
+			var passed bool
+			passed, err = runEval(ctx, args[1:], out)
+			if err == nil && !passed {
+				return 1
+			}
 		default:
 			err = badArgs(usage)
 		}
@@ -49,7 +56,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	fmt.Fprintln(stderr, "agentscope:", snapshotfile.ProtectText(err.Error(), credentials()...))
+	fmt.Fprintln(stderr, "agentscope:", snapshotfile.DisplayText(err.Error(), credentials()...))
 	var usage usageError
 	if errors.As(err, &usage) {
 		return 2

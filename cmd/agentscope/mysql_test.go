@@ -1,4 +1,4 @@
-// Tests query, inspect, export, and Diff against persisted MySQL fixtures.
+// Tests query, inspect, export, Diff and evaluation parity against persisted MySQL fixtures.
 package main
 
 import (
@@ -56,18 +56,25 @@ func TestMySQLCLI(t *testing.T) {
 			}
 		}
 	})
-	if err := store.StartRun(ctx, recording.Run{ID: id, AgentType: id, AgentVersion: "v1", Input: "fixture"}); err != nil {
-		t.Fatal(err)
+	saveRun := func(runID, answer string) {
+		t.Helper()
+		if err := store.StartRun(ctx, recording.Run{ID: runID, AgentType: id, AgentVersion: "v1", Input: "fixture"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range []recording.ExecutionEvent{
+			{RunID: runID, Kind: recording.EventToolCallStarted, CallID: "eval-call", ToolName: "lookup", ToolInput: []byte(`{"id":1}`)},
+			{RunID: runID, Kind: recording.EventToolCallFinished, CallID: "eval-call", ToolName: "lookup", ToolOutput: []byte("true")},
+		} {
+			if err := store.Append(ctx, event); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.FinishRun(ctx, runID, &agentscope.Message{Role: agentscope.RoleAssistant, Content: answer}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := store.FinishRun(ctx, id, &agentscope.Message{Role: agentscope.RoleAssistant, Content: "saved answer"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.StartRun(ctx, recording.Run{ID: candidate, AgentType: id, AgentVersion: "v1", Input: "fixture"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.FinishRun(ctx, candidate, &agentscope.Message{Role: agentscope.RoleAssistant, Content: "candidate answer"}, nil); err != nil {
-		t.Fatal(err)
-	}
+	saveRun(id, "saved answer")
+	saveRun(candidate, "candidate answer")
 	execute := func(args ...string) string {
 		t.Helper()
 		var out, stderr bytes.Buffer
@@ -97,7 +104,21 @@ func TestMySQLCLI(t *testing.T) {
 			t.Fatalf("unexpected diff: %s", got)
 		}
 	}
+	rules := writeEvalFile(t, `{"schema_version":"1.0.0","rules":[{"id":"status","type":"run.status","expected":"succeeded"},{"id":"id","type":"tool.arguments","tool":"lookup","path":"/id","expected":2}]}`)
+	evaluateSource := func(kind, value string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		code := run(ctx, []string{"eval", kind, value, "--rules", rules, "--json"}, &out, &stderr)
+		if code != 1 || stderr.Len() != 0 || !strings.Contains(out.String(), `"step_index":0,"started_sequence":2,"call_id":"eval-call"`) || !strings.Contains(out.String(), `"passed_count":1`) {
+			t.Fatalf("eval %s exit=%d, stderr=%s, report=%s", kind, code, stderr.String(), out.String())
+		}
+		return out.String()
+	}
+	dbReport := evaluateSource("run", id)
 	t.Setenv(dsnKey, "")
+	if got := evaluateSource("snapshot", replayPath); got != dbReport {
+		t.Fatal("MySQL and exported snapshot reports differ")
+	}
 	if got := execute("inspect", "snapshot", replayPath); !strings.Contains(got, "saved answer") {
 		t.Fatal("offline file inspect omitted the answer")
 	}
