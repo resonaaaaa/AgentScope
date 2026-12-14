@@ -44,7 +44,7 @@ func Compare(baseline, candidate Input, options Options) (DiffReport, error) {
 	if err != nil {
 		return DiffReport{}, fmt.Errorf("candidate: %w: %w", ErrInvalidTrace, err)
 	}
-	protect := func(s string) string { return snapshotfile.ProtectText(s, options.Credentials...) }
+	protect := func(s string) string { return snapshotfile.DisplayText(s, options.Credentials...) }
 	r := DiffReport{
 		Baseline: Source{protect(left.Run.ID), baseline.Format}, Candidate: Source{protect(right.Run.ID), candidate.Format},
 		ConditionChanges: []FieldChange{}, StepDiffs: []StepDiff{}, RunResultChanges: []FieldChange{}, RecordingIntegrityChanges: []IntegrityChange{},

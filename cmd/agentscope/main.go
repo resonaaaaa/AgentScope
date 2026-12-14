@@ -23,7 +23,8 @@ func main() {
 
 const usage = "usage: agentscope runs | inspect (run ID | snapshot PATH) | export run ID --format (replay | diagnostic)\n" +
 	"       agentscope diff (run ID | snapshot PATH) (run ID | snapshot PATH) [--json] [--show-unchanged]\n" +
-	"       agentscope eval (run ID | snapshot PATH) --rules PATH [--json]"
+	"       agentscope eval (run ID | snapshot PATH) --rules PATH [--json]\n" +
+	"       agentscope test --suite PATH [--json]"
 
 func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -48,6 +49,12 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 			passed, err = runEval(ctx, args[1:], out)
 			if err == nil && !passed {
 				return 1
+			}
+		case "test":
+			var code int
+			code, err = runTest(ctx, args[1:], out)
+			if err == nil {
+				return code
 			}
 		default:
 			err = badArgs(usage)

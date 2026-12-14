@@ -124,6 +124,27 @@ go vet ./...
 
 ---
 
+### M2.4 回归测试集与 Go Testing Helper
+
+```bash
+go test -count=1 ./regression ./agentscopetest
+go test -count=1 ./cmd/agentscope ./test/integration
+go test -count=1 ./replay ./recording ./inspect ./evaluate ./diff ./snapshotfile
+go test -count=1 ./...
+go vet ./...
+```
+
+| 用例 | 核对内容 |
+| --- | --- |
+| `regression` | Suite 配置、重复键和 ID、规则复用、取消、Case 顺序及报告保留。 |
+| `agentscopetest` | 严格 Replay、Prompt 和工具参数偏离、额外调用、未耗尽、Tripwire、预期历史失败及录制故障。 |
+| `TestSuiteCLI` 等 | 文本与 JSON、四种退出码、非法配置、诊断快照、摘要损坏、数据库不可达、凭证保护和写入错误。 |
+| `TestControlledProviderRegression` | 本地 TLS 和内存 Recorder，基线与修复后的候选通过，入参变化在 Sequence 4 失败，导出后 CLI 复现相同结论。 |
+| `TestMySQLCLI` | 专用测试库中的 Run 和原始快照互为基线，核对规则明细与事件定位，沿用 MySQL CI Job。 |
+| `TestLiveProviderRegression` | 只有 `AGENTSCOPE_LIVE_E2E=1` 才读取真实凭证。真实模型、受控只读工具及内存录制的运行方式见[集成测试指南](../test/integration/README.md)。 |
+
+---
+
 ## 4. 测试保证与非保证（Guarantees & Limitations）
 
 ### 已经验证的工程保证

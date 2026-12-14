@@ -18,7 +18,7 @@ AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试�
 - **Record**：在调用边界以 fail-closed 方式将运行元数据与有序交互事件持久化至 MySQL 8.0。
 - **Replay**：在断网或无真实凭证的离线环境中，按语义严格校验历史请求、返回历史响应或历史错误，并在越界触达真实入口时通过 Tripwire 立即阻断。
 
-> 已实现录制、离线重放、轨迹检查与对比，以及 M2.3 的确定性评估。回归测试集与 Dashboard 仍在规划中。
+> 已实现录制、离线重放、轨迹检查、对比、确定性评估和回归测试集。
 
 ---
 
@@ -250,6 +250,19 @@ go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testda
 
 ---
 
+## 10. 执行回归测试集
+
+```bash
+go build ./cmd/agentscope
+./agentscope test --suite testdata/m24/suite.json --json
+```
+
+样本包含两个 Case，基线通过，候选在 Sequence 4 的实际工具入参检查失败，退出码为 `1`。`candidate` 与可选的 `baseline` 分别选择数据库 Run 或原始快照，快照相对路径从 Suite 文件所在目录解析。规则按版本化配置引用，Diff 提供额外定位。
+
+`agentscopetest.ReplayCase` 用当前 Agent 和工具定义验证严格重放。`RecordCase` 可以注入确定性模型或由测试显式启用的真实模型，用同一套规则评估新录制。完整 Go 示例见 [集成测试指南](test/integration/README.md#m24-回归测试)。
+
+---
+
 <a id="english-documentation"></a>
 
 ## 1. What Is AgentScope
@@ -262,7 +275,7 @@ Instead of forcing you to rewrite your Agent onto a proprietary loop, AgentScope
 - **Record**: Captures run metadata and ordered boundary events into MySQL 8.0 with fail-closed durability.
 - **Replay**: Reproduces a recorded execution strictly offline—without network access or API keys—by semantically matching every model/tool request, restoring historical responses or errors, and blocking unintended real calls with Tripwires.
 
-> AgentScope supports recording, offline replay, inspection, trace comparison and deterministic evaluation. Regression suites and the dashboard are planned.
+> AgentScope supports recording, offline replay, inspection, trace comparison, deterministic evaluation and regression suites.
 
 ---
 
@@ -522,6 +535,17 @@ go run ./cmd/agentscope eval run RUN_ID --rules rules.json
 The first six rules pass offline. The seventh rule in the [second file](testdata/eval-rules-fail.json) caps total tokens at 100. The first call reported 12 tokens, but Step 4 omitted usage. The report identifies that gap at Sequence 8 as `insufficient_evidence`. A proven violation yields `assertion_failed`. Both outcomes fail the rule. Every rule runs in declaration order.
 
 Use original Replay Snapshots for file evaluation. Diagnostic Exports are rejected because redaction can change the evidence. The database source uses `AGENTSCOPE_MYSQL_DSN`. Neither source runs the agent. For CI, invoke the compiled binary directly to preserve exit codes. All rules passing returns `0`, a completed report with failed rules returns `1`, invalid arguments or configuration return `2`, and input, execution or output errors return `3`.
+
+## 12. Run a Regression Suite
+
+```bash
+go build ./cmd/agentscope
+./agentscope test --suite testdata/m24/suite.json --json
+```
+
+The sample passes its baseline case and fails the candidate's tool argument rule at Sequence 4. The command exits with `1`. A case reads a stored run or an original Replay Snapshot, and it can compare the candidate with an optional baseline. Relative snapshot paths resolve from the suite file. A case execution error takes precedence over rule failures and gives exit code `3`.
+
+In Go tests, use `agentscopetest.ReplayCase` to validate the current Agent against a recording or `RecordCase` to evaluate a fresh recording with injected dependencies. See the [integration test guide](test/integration/README.md#m24-回归测试) for a runnable example.
 
 ## License
 

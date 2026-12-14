@@ -2,7 +2,7 @@
 
 AgentScope 按模型和工具的调用边界记录执行过程。一次 Run 先由 Agent 组织请求，经过组装层选定的 Provider 或替代实现。录制模式把每次调用的起止事件与 Run 结果写入存储。Replay 依照原事件序列验证当前执行，Inspect 将事件合成可查看的 Step，Diff 比较两份 Trace，Evaluator 对单条 Trace 执行规则并定位违规或证据缺口。
 
-本文按依赖关系说明 AgentScope 的核心类型、接口和实现约定，涵盖 M1 的执行、录制与重放，M2.1 的 Run 查询、快照与轨迹检查，M2.2 的轨迹比较，以及 M2.3 的确定性评估。第十一层说明 Diff，第十二层说明 CLI 的来源装配和报告输出，第十三层说明规则编译、证据判定与评估结果。 [M1 设计草案](./M1设计草案.md) · [M2 设计草案](./M2设计草案.md) · [M2.2 工作记录](../work%20record/工作记录%20M2.2.md) · [M2.3 工作记录](../work%20record/工作记录%20M2.3.md)
+本文按依赖关系说明 AgentScope 的核心类型、接口和实现约定，涵盖 M1 的执行、录制与重放，M2.1 的 Run 查询、快照与轨迹检查，M2.2 的轨迹比较，M2.3 的确定性评估，以及 M2.4 的回归测试。第十一层说明 Diff，第十二层说明 CLI 的来源装配和报告输出，第十三层说明规则编译、证据判定与评估结果，第十四层说明 Suite 与 Go Testing Helper。 [M1 设计草案](./M1设计草案.md) · [M2 设计草案](./M2设计草案.md) · [M2.2 工作记录](../work%20record/工作记录%20M2.2.md) · [M2.3 工作记录](../work%20record/工作记录%20M2.3.md) · [M2.4 工作记录](../work%20record/工作记录%20M2.4.md)
 
 # 第一层：核心领域层（`agentscope/`）
 
@@ -1502,7 +1502,7 @@ func DisplayText(text string, credentials ...string) string
 
 如果诊断文件要交给其他人，业务字段由调用方通过 JSONPath 明确选择。内置凭证保护按键名和值的模式识别，业务敏感字段往往需要依赖应用自身的语义。诊断元数据可以追查具体处理位置，原始文件则保留给需要读取真实业务值的路径。 [文件格式](../../snapshotfile/file.go) · [诊断处理](../../snapshotfile/protect.go)
 
-M2.3 增加了 `DisplayText`，供 Evaluator 的报告标识、字段路径和 CLI 顶层错误使用。它先调用 `ProtectText` 处理整个标签，然后按 UTF-8 字符边界截断，带标记最多 4096 字节。这个上限独立于诊断导出的 `DiagnosticOptions.MaxTextBytes`，处理结果只用于展示。Diff 报告的标识仍直接使用 `ProtectText`。 [展示文本实现](../../snapshotfile/protect.go) · [Diff 报告](../../diff/compare.go)
+M2.3 增加了 `DisplayText`，供 Evaluator 的报告标识、字段路径和 CLI 顶层错误使用。它先调用 `ProtectText` 处理整个标签，然后按 UTF-8 字符边界截断，带标记最多 4096 字节。这个上限独立于诊断导出的 `DiagnosticOptions.MaxTextBytes`，处理结果只用于展示。M2.4 将 Diff 报告标识从 `ProtectText` 切换为 `DisplayText`，并在回归 Case ID 和重放定位上使用同一展示函数。 [展示文本实现](../../snapshotfile/protect.go) · [Diff 报告](../../diff/compare.go) · [重放 Helper](../../agentscopetest/replay.go)
 
 ## 文件 Replay 入口与包位置
 
@@ -1949,7 +1949,7 @@ func (r DiffReport) FirstDivergence() *Divergence
 func (r DiffReport) ChangeCount() int
 ```
 
-`StepDiff` 的双侧定位对应配对步骤，`Added` 只提供候选定位，`Removed` 只提供基线定位。`StepLocation` 保留同一条轨迹内的 CallID、序号和时间，供回查录制。`FieldChange` 使用字段路径和类型、字节长度、项数或 `unset` 等摘要，原值不同的两侧可以显示相同摘要。报告中的 Run ID、CallID 和工具名通过 `snapshotfile.ProtectText` 处理已知凭证模式与 `Options.Credentials` 提供的值。 [报告定义及 JSON 字段](../../diff/report.go) · [报告构造](../../diff/compare.go)
+`StepDiff` 的双侧定位对应配对步骤，`Added` 只提供候选定位，`Removed` 只提供基线定位。`StepLocation` 保留同一条轨迹内的 CallID、序号和时间，供回查录制。`FieldChange` 使用字段路径和类型、字节长度、项数或 `unset` 等摘要，原值不同的两侧可以显示相同摘要。M2.4 起，报告中的 Run ID、CallID 和工具名使用 `snapshotfile.DisplayText` 处理已知凭证模式和 `Options.Credentials` 提供的值，再施加 4096 字节的 UTF-8 展示上限。单次 Diff 和 Suite 内嵌 Diff 共用该处理。 [报告定义及 JSON 字段](../../diff/report.go) · [报告构造](../../diff/compare.go)
 
 | Go 类型 | JSON 字段与缺省行为 |
 | --- | --- |
@@ -2185,7 +2185,7 @@ M2.2 初次核对时，设计草案页首仍标记 P2 待实施，当时的分�
 
 独立 MySQL 验收同时覆盖两条数据库 Run 的对比、两种混合来源顺序，以及同一条 Run 经数据库和快照评估的一致性。 [MySQL CLI 测试](../../cmd/agentscope/mysql_test.go) · [M2.3 工作记录](../work%20record/工作记录%20M2.3.md)
 
-# 第十二层　查询、检查、导出、对比与评估入口（`cmd/agentscope/`）
+# 第十二层　查询、检查、导出、对比、评估与回归入口（`cmd/agentscope/`）
 
 `cmd/agentscope` 处理已有数据。排查一次差异时，先用 `runs` 按时间和运行状态定位两条录制，再用 `diff` 得到分歧所在的 Step。报告中的 Run ID 与 Sequence 可以回到 `inspect` 查找已有明细。需要跨环境比较时，`export` 可以把一个数据库 Run 导出为 Replay Snapshot。启动新 Run 或执行重放仍走第七层的 `cmd/demo`。
 
@@ -2200,6 +2200,7 @@ M2.2 初次核对时，设计草案页首仍标记 P2 待实施，当时的分�
 | `agentscope export run <run-id> --format diagnostic` | 从 MySQL 导出经保护的 Diagnostic 文件；可选 `--out`、`--policy`、`--truncate-policy`、`--max-text-bytes` 和 `--json`。 |
 | `agentscope diff (run ID \| snapshot PATH) (run ID \| snapshot PATH)` | 第一组来源为基线，第二组为候选。两边独立选择 MySQL Run 或本地 Replay Snapshot，支持 `--json` 与 `--show-unchanged`。 |
 | `agentscope eval (run ID \| snapshot PATH) --rules PATH` | 读取并编译版本化规则，检查单条原始 Trace。默认输出文本，可选 `--json`。 |
+| `agentscope test --suite PATH [--json]` | 批量评估已有 Run 或原始快照。每案可指定独立基线生成 Diff，按 Case 顺序汇总。 |
 
 `runs` 默认每页取二十条，`--from` 和 `--to` 使用 RFC3339 时间，语义为左闭右开。JSON 响应在有下一页时返回 `next_cursor`。CLI 将最后一条已返回记录的 `RunCursor` 编成不带填充的 Base64 URL 字符串。下一次请求需要另行传入相同的原始筛选条件。输出列表先保护摘要字段，若游标 ID 被判定含凭证，命令也会拒绝输出游标。
 
@@ -2221,7 +2222,7 @@ func connect(ctx context.Context) (*mysqlstorage.Recorder, func(), error)
 | 退出码 | 实际语义 |
 | --- | --- |
 | `0` | 命令成功。查询无结果时文本输出 `No runs found`。Diff 比较成功时返回 `0`，包括发现差异的情况。 |
-| `1` | Eval 已写出完整报告，至少一条规则未通过，包含证据不足的情形。 |
+| `1` | Eval 已写出完整报告且至少一条规则未通过，包含证据不足。Test 已写出完整报告且至少一案失败，执行错误数为零。 |
 | `2` | 参数、选项或配置错误，包括非法筛选、时间、游标及策略配置。 |
 | `3` | 文件读取、数据库访问、导出 I/O 或其他执行错误。Diff 拒绝诊断文件、遇到结构错误或触发资源上限时也返回 `3`。 |
 
@@ -2239,7 +2240,7 @@ func atomicWrite(path string, write func(io.Writer) error) error
 
 ## 当前阶段与后续设计
 
-M2.1 提供列表、快照读写和 Inspect，M2.2 加入 Diff，M2.3 加入 Evaluator 和 `eval`。Regression Suite、Go Testing Helper 与 `test` 留给 M2.4。 [M2 设计草案](./M2设计草案.md)
+M2.1 提供列表、快照读写和 Inspect，M2.2 加入 Diff，M2.3 加入 Evaluator 和 `eval`，M2.4 加入 Regression Suite、Go Testing Helper 和 `test`。 [M2 设计草案](./M2设计草案.md)
 
 ## diff 的来源装配与输出（`cmd/agentscope/diff.go`）
 
@@ -2289,13 +2290,14 @@ go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json run candidate-
 ```go
 func runEval(ctx context.Context, args []string, out io.Writer) (bool, error)
 func readRules(path string) (evaluate.RuleSet, error)
+func readConfig(path string) ([]byte, error)
 ```
 
 `runEval` 先检查 `run ID` 或 `snapshot PATH`、`--rules` 与 `--json`，然后读取并编译规则。`readRules` 最多读取 `snapshotfile.MaxFileBytes + 1`，用额外的一个字节探测超过 16 MiB 的配置。文件打开或读取错误返回退出码 `3`，超限或配置内容非法包装为 `usageError`，返回 `2`。因此配置错误会在连接数据库或读取快照之前返回。 [命令实现](../../cmd/agentscope/eval.go) · [错误用例](../../cmd/agentscope/eval_test.go)
 
 `run` 来源读取 MySQL 一致性快照。`snapshot` 来源复用现有 Loader 校验文件，并要求格式为 Replay Snapshot。Diagnostic Export 返回 `3`。两条路径都用 `inspect.Build` 生成原始 Trace，把收集到的凭证值传给 `evaluate.Evaluate`。文本和 JSON 共用评估结果，保留通过项与失败项。JSON 的 `step_index` 从 0 开始，终端 Step 编号从 1 开始，事件 Sequence 原样保留。 [文件入口](../../cmd/agentscope/inspect.go) · [评估入口](../../evaluate/evaluate.go)
 
-`runEval` 通过缓冲 Writer 输出报告，并在底层把无错误的短写转换为 `io.ErrShortWrite`，包括大报告绕过缓冲直接写入的情形。写入或 Flush 失败返回 `3`。完整输出后才按 `Passed()` 返回 `0` 或 `1`。规则未通过时，顶层直接返回 `1`，报告已在 stdout 说明原因。CI 应调用编译后的可执行文件获取原始退出码。 [退出码分发](../../cmd/agentscope/main.go) · [输出故障测试](../../cmd/agentscope/eval_test.go)
+M2.4 将有界读取提取为 `readConfig`，由 `readRules` 和 `runTest` 共用。两条命令也共用 `writeReport`。缓冲 Writer 在底层把无错误的短写转换为 `io.ErrShortWrite`，包括大报告绕过缓冲直接写入的情形。写入或 Flush 失败返回 `3`。Eval 完整输出后才按 `Passed()` 返回 `0` 或 `1`。CI 应调用编译后的可执行文件获取原始退出码。 [退出码分发](../../cmd/agentscope/main.go) · [共用报告写入](../../cmd/agentscope/test.go) · [输出故障测试](../../cmd/agentscope/eval_test.go)
 
 ```bash
 agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json
@@ -2312,6 +2314,7 @@ cmd/agentscope/inspect.go — MySQL/文件检查、受保护报告与文本/JSON
 cmd/agentscope/export.go  — 格式选择、Writer 调用与临时文件提交
 cmd/agentscope/diff.go    — 双侧来源装配与 Diff 报告输出
 cmd/agentscope/eval.go    — 单条来源、规则文件、报告输出和写入检查
+cmd/agentscope/test.go    — Suite 配置、混合来源、输出与 Case 退出码汇总
 cmd/agentscope/options.go — MySQL 连接、凭证收集、参数和诊断策略
 ```
 
@@ -2448,7 +2451,7 @@ func EvaluateReplayFile(ctx context.Context, src io.Reader, config []byte) (eval
 
 2026-12-14 的 M2.3 工作记录载明 Go 1.27.0 下离线全量测试与 `go vet ./...` 通过，`evaluate` 语句覆盖率为 98.6%。独立 MySQL 8.0.46 验收中，同一 Run 直接评估与导出后离线评估的 JSON 逐字节一致。入参违规均指向 `tool_input/id`、`step_index=0`、`started_sequence=2`、`call_id=eval-call`。临时测试数据及实例的清理结果见工作记录。 [M2.3 验收记录](../work%20record/工作记录%20M2.3.md) · [MySQL 集成测试](../../cmd/agentscope/mysql_test.go)
 
-第 9.10 节的六项选择已随 M2.3 落地，实际 Go 入口另提供可选凭证参数，CLI 规则文件上限为 16 MiB。Regression Suite、Go Testing Helper 和 `test` 的编排属于 M2.4。 [M2 实施设计](./M2设计草案.md) · [M2.3 工作记录](../work%20record/工作记录%20M2.3.md)
+第 9.10 节的六项选择已随 M2.3 落地，实际 Go 入口另提供可选凭证参数，CLI 规则文件上限为 16 MiB。M2.4 复用 Eval 的规则编译和结果模型。 [M2 实施设计](./M2设计草案.md) · [M2.3 工作记录](../work%20record/工作记录%20M2.3.md)
 
 ## 包位置
 
@@ -2459,4 +2462,109 @@ evaluate/input.go、json.go      — Trace 校验、覆盖信息、JSON Pointer 
 evaluate/run.go                 — 状态、执行错误和输出断言
 evaluate/tool.go                — 已开始的工具调用、次数和逐次入参检查
 evaluate/budget.go              — 模型调用与 Total Tokens 上限
+```
+
+# 第十四层　回归测试集与 Go Testing Helper
+
+M2.4 在两个入口复用同一套评估逻辑。CLI `test` 批量读取已有历史。Go Helper 在调用方的测试内注入模型、工具和 Agent 执行函数，支持严格重放与新录制，再把相应证据交给 `regression.EvaluateCase`。
+
+## 历史轨迹回归（`regression/`）
+
+```go
+func ParseSuite(data []byte) (Suite, error)
+func (s Suite) NeedsMySQL() bool
+func (s Suite) Run(ctx context.Context, resolve ResolveSnapshot, credentials ...string) (SuiteResult, error)
+
+type ResolveSnapshot func(context.Context, Source) (Resolution, error)
+type LoadBaseline func(context.Context) (Resolution, error)
+func EvaluateCase(ctx context.Context, id string, candidate Resolution, rules *evaluate.RuleSet,
+    baseline LoadBaseline, credentials ...string) CaseResult
+```
+
+| 类型 | 字段与行为 |
+| --- | --- |
+| `Suite` | 保存有序的已编译 Case，每个 Case 绑定一份可复用的 `evaluate.RuleSet`。 |
+| `Source` | `Kind` 取 `run` 或 `snapshot`，分别使用 `RunID` 或 `Path`。路径由调用方解析。 |
+| `Resolution` | `Snapshot` 为同一次原始读取，`Format` 为可选文件格式。文件来源要求 Replay Snapshot。 |
+| `CaseResult` | `ID`、`Status`、`Evidence`，以及可选的 `Evaluation`、`Diff`、`Replay`、`Error`。`Passed()` 判断状态是否为 `passed`。 |
+| `Comparison` | 嵌入 `diff.DiffReport`，并持有 `ChangeCount` 与 `FirstDivergence`。 |
+| `ReplayReport` | 保存 `Passed`、偏离 `Kind`、`RunID`、`Sequence`、`Field` 及安全的 `Expected`、`Actual`。 |
+| `CaseError` | 以 `Stage`、`Kind` 和固定的 `Message` 表示阶段故障。 |
+| `SuiteResult` | `Cases` 有序，`Counts()` 生成为 `total/passed/failed/errors`，`Passed()` 要求至少有一案且全部通过。 |
+
+`ParseSuite` 校验外层 JSON 和来源，再调用 `evaluate.ParseConfig`。CLI 在配置通过后才装配 MySQL Reader，纯文件 Suite 只读取本地数据。`EvaluateCase` 先评估候选，再按需读取基线。已完成评估后发生的比较故障会与评估明细一同返回。取消上下文后，尚未执行的 Case 按原顺序记录取消。 [Suite 配置](../../regression/config.go) · [评估入口](../../regression/trace.go) · [结果](../../regression/result.go)
+
+Suite 版本独立为 `1.0.0`。顶层只接受 `schema_version`、`rule_sets` 和 `cases`。规则集用 `id` 和 `config` 声明，后者以原始 JSON 字节交给 Evaluator，每组只编译一次。Case 用 `rule_set` 引用已声明的规则组，`candidate` 必填，`baseline` 可省略，显式 `null` 无效。来源只接受 `kind` 及其对应的 `run_id` 或 `path`。解析拒绝未知字段、重复对象键、重复 ID 和无效引用，输出错误可用 `errors.Is(err, regression.ErrInvalidSuite)` 识别。 [配置实现](../../regression/config.go) · [实际 Suite 样本](../../testdata/m24/suite.json)
+
+`Suite.Run` 要求已编译的非空 Suite、Context 和 Resolver。Case 按声明顺序执行，单案出错后仍保留其余结果。文件来源必须明确携带 `ReplaySnapshot` 格式。直接使用 `EvaluateCase` 时，空格式可表示内存或数据库快照，`rules == nil` 允许 Go Helper 只验证重放、录制或生成比较结果。CLI Suite 的每案均有规则组。
+
+| 状态 | 如何得出 |
+| --- | --- |
+| `passed` | 已请求的步骤全部完成，规则通过或 Go 调用方未请求规则。 |
+| `failed` | 规则有 `assertion_failed` 或 `insufficient_evidence`。Go 严格重放偏离也可得到此状态。 |
+| `error` | 候选、评估、基线或比较阶段无法完成。Case 保留已经生成的评估结果。 |
+
+有基线时，规则未通过也会继续加载基线和比较。`Comparison` 保留完整 Diff 以及变化数和首个分歧。差异本身不改变 Case 状态。`CaseError` 的说明按类别固定生成，例如 `source_format`、`run_not_found`、`invalid_file`、`invalid_trace`、`diff_limit`、`canceled`，避免把原始错误链、路径或业务值写入报告。`SuiteResult.MarshalJSON` 从有序 `cases` 派生 `counts` 和整体 `passed`。 [执行顺序](../../regression/suite.go) · [阶段分类](../../regression/trace.go)
+
+## Agent 执行辅助（`agentscopetest/`）
+
+```go
+type ExecuteAgent func(context.Context, string, agentscope.Model, *agentscope.ToolRegistry) (agentscope.Message, error)
+func ReplayCase(ctx context.Context, baseline io.Reader, input string, compareConfig replay.ConfigComparer,
+    tools []agentscope.ToolDefinition, rules *evaluate.RuleSet, execute ExecuteAgent,
+    credentials ...string) (regression.CaseResult, error)
+func RecordCase(ctx context.Context, options RecordOptions, execute ExecuteAgent,
+    credentials ...string) (regression.CaseResult, recording.Snapshot, error)
+func RequirePass(t testing.TB, result regression.CaseResult, err error)
+```
+
+`ReplayCase` 为每案加载原始快照并构造独立 Session，按当前定义注册 Replay 工具。重放通过后可使用原快照评估规则，`Evidence` 为 `replay_snapshot`。测试可在可能触发真实调用的 HTTP Transport 和工具 Executor 上装配已有 Tripwire。报告保留受保护的首个 Replay 偏离。
+
+重放用例传入当前 Input、配置比较器和工具定义，由 `ReplayRun` 核对输入、配置、调用顺序与结果并检查游标耗尽。Input、Config、Request、调用顺序、剩余事件或结果偏离会返回 `failed`，同时保留 Go 错误，调用方可用 `errors.As` 读取 `ReplayError`。损坏文件、无效录制、Tripwire 和取消属于执行错误。若历史 Run 的 Agent 错误按原 Kind 与 Code 重现，严格重放仍可通过。重放后的规则使用历史快照中的业务事实和用量。 [重放实现](../../agentscopetest/replay.go) · [严格重放与保护测试](../../agentscopetest/helper_test.go)
+
+`RecordOptions` 包含 `ID`、`Run`、`Model`、`Tools`、`Rules` 与可选 `Baseline`。`RecordCase` 为每案构造独立内存 Recorder，省略 ID 时自动生成，执行后返回原始快照供调用方选择导出。记录完整的预期 Agent 错误由规则判断。录制写入失败或调用方上下文结束时，Case 为 `error`。新录制的证据标为 `recorded_candidate`。 [重放](../../agentscopetest/replay.go) · [录制](../../agentscopetest/record.go)
+
+```go
+type RecordOptions struct {
+    ID       string
+    Run      recording.Run
+    Model    agentscope.Model
+    Tools    []agentscope.RegisteredTool
+    Rules    *evaluate.RuleSet
+    Baseline regression.LoadBaseline
+}
+```
+
+`RecordCase` 用录制装饰器包裹传入的 Model 和每个注册工具，再调用 `recording.RecordRun`。读取到完整快照后执行规则与可选 Diff。规则失败仍返回原始快照，便于导出同一候选复现问题。`RequirePass` 同时检查 `result.Passed()` 和 Go 错误，在测试调用行输出 Case 的安全 JSON。测试可按返回值编写预期失败的用例。 [录制入口](../../agentscopetest/record.go) · [测试断言](../../agentscopetest/assert.go) · [可运行 Go 示例](../../test/integration/README.md#m24-回归测试)
+
+## test 命令的数据源与报告
+
+```bash
+agentscope test --suite testdata/m24/suite.json --json
+```
+
+`runTest` 只接受 `--suite` 和可选 `--json`。配置文件经与 Eval 共用的 `readConfig` 读取，上限 16 MiB。快照相对路径从 Suite 文件所在目录计算。`NeedsMySQL()` 同时检查候选和基线，存在数据库来源时只装配一个 Reader。缺失或无效 DSN 返回 `2`。连接失败时保留该错误供数据库 Case 使用，本地快照 Case 继续执行。
+
+CLI 按声明顺序输出。默认文本展开评估明细，并在有 Diff 时列出变化总数与首个分歧，JSON 保留完整结构。规则失败且报告成功返回 `1`，全部通过返回 `0`，非法配置返回 `2`，任何 Case 执行错误或写入失败返回 `3`。执行错误优先于规则失败。配置文件打不开时由 stderr 报告固定错误。 [CLI](../../cmd/agentscope/test.go) · [配置、混合来源与 I/O 测试](../../cmd/agentscope/test_test.go)
+
+## M2.4 实现与验收
+
+| 入口 | 样本与结果 |
+| --- | --- |
+| Suite CLI | 仓库样本的基线 Case 通过，候选在第一次 `lookup` 的 Sequence 4 因 `/id` 不符而失败，报告保留 Diff，退出 `1`。无效 Suite 返回 `2`，文件或输出故障返回 `3`。 |
+| 严格离线重放 | `replay-stock.json` 记录模型、工具、模型三次调用。当前 Agent 可严格重放。改 Prompt 在 Sequence 2 定位请求偏离，改工具参数在 Sequence 4 定位。 |
+| 本地 TLS 受控回归 | 基线、候选和修复后的候选由内存 Recorder 记录。候选参数违规定位到 Sequence 4，修复后通过。Go Helper 与导出后由 CLI 求得的规则明细及首个 Diff 分歧一致。 |
+| MySQL 集成 | M2.4 工作记录载明临时 MySQL 8.0.46 上 `TestMySQLCLI` 通过。文件与 MySQL 基线的两个组合方向均保留 Sequence 2 的入参违规，本次录制数据已清理。 |
+| 真实模型回归 | `TestLiveProviderRegression` 默认跳过。显式启用后使用内存 Recorder 和受控工具，Agent 超时 25 秒、最多两次模型调用。M2.4 工作记录只验证默认门控，未执行真实 DeepSeek 请求。 |
+
+M2.4 工作记录载明 Windows amd64、Go 1.27.0 下离线全量测试与 `go vet ./...` 通过。默认 CI 运行离线和受控用例，MySQL 专项沿用已有 `mysql-integration` Job。 [M2.4 工作记录](../work%20record/工作记录%20M2.4.md) · [严格重放样本](../../testdata/m24/replay-stock.json) · [受控与 Live 测试](../../test/integration/regression_test.go) · [CI](../../.github/workflows/ci.yml)
+
+## 包位置
+
+```text
+regression/config.go、suite.go  — 严格 Suite 配置、规则组引用及按序执行
+regression/trace.go、result.go  — 候选评估、延迟基线、比较、错误和汇总
+agentscopetest/replay.go        — 加载原始快照、装配重放、保留首个偏离
+agentscopetest/record.go        — 模型与工具录制、内存快照及规则检查
+agentscopetest/assert.go        — 将 Case 报告关联到 Go 测试的调用位置
 ```
