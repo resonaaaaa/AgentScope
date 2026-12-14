@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0.0",
+  "rule_sets": [
+    {
+      "id": "run-success",
+      "config": {
+        "schema_version": "1.0.0",
+        "rules": [{"id":"status","type":"run.status","expected":"succeeded"}]
+      }
+    },
+    {
+      "id": "lookup-input",
+      "config": {
+        "schema_version": "1.0.0",
+        "rules": [{"id":"lookup-id","type":"tool.arguments","tool":"lookup","path":"/id","expected":1}]
+      }
+    }
+  ],
+  "cases": [
+    {"id":"complete-baseline","candidate":{"kind":"snapshot","path":"../diff-baseline.json"},"rule_set":"run-success"},
+    {"id":"candidate-lookup","baseline":{"kind":"snapshot","path":"../diff-baseline.json"},"candidate":{"kind":"snapshot","path":"../diff-candidate.json"},"rule_set":"lookup-input"}
+  ]
+}

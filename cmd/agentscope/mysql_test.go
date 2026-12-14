@@ -1,4 +1,4 @@
-// Tests query, inspect, export, Diff and evaluation parity against persisted MySQL fixtures.
+// Tests query, inspect, export, Diff, evaluation and Suite parity against persisted MySQL fixtures.
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/resonaaaaa/AgentScope/agentscope"
 	mysqlstorage "github.com/resonaaaaa/AgentScope/internal/storage/mysql"
 	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/regression"
 	"github.com/resonaaaaa/AgentScope/replay"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
@@ -115,6 +117,25 @@ func TestMySQLCLI(t *testing.T) {
 		return out.String()
 	}
 	dbReport := evaluateSource("run", id)
+	ruleConfig, err := os.ReadFile(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := snapshotSource(replayPath)
+	suitePath := suiteWithCases(t, string(ruleConfig), strings.Join([]string{
+		suiteCaseJSON("database-candidate", runSource(id), file),
+		suiteCaseJSON("file-candidate", file, runSource(id)),
+	}, ","))
+	report := runSuiteReport(t, ctx, suitePath, 1)
+	if report.Counts() != (regression.Counts{Total: 2, Failed: 2}) {
+		t.Fatal("wrong Suite counts")
+	}
+	dbCase, fileCase := report.Cases[0], report.Cases[1]
+	if dbCase.Diff == nil || fileCase.Diff == nil || dbCase.Diff.ChangeCount != 0 || fileCase.Diff.ChangeCount != 0 ||
+		!reflect.DeepEqual(dbCase.Evaluation, fileCase.Evaluation) ||
+		dbCase.Evaluation.Results[1].Issues[0].Location.StartedSequence != 2 {
+		t.Fatal("mixed Suite sources did not preserve the result and call location")
+	}
 	t.Setenv(dsnKey, "")
 	if got := evaluateSource("snapshot", replayPath); got != dbReport {
 		t.Fatal("MySQL and exported snapshot reports differ")

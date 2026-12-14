@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,15 +60,7 @@ func runEval(ctx context.Context, args []string, out io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	writer := bufio.NewWriter(evalWriter{out})
-	if *asJSON {
-		if err := json.NewEncoder(writer).Encode(result); err != nil {
-			return false, err
-		}
-	} else {
-		printEval(writer, result)
-	}
-	if err := writer.Flush(); err != nil {
+	if err := writeReport(out, *asJSON, result, func(w *bufio.Writer) { printEval(w, result) }); err != nil {
 		return false, err
 	}
 	return result.Passed(), nil
@@ -87,23 +78,31 @@ func (w evalWriter) Write(p []byte) (int, error) {
 }
 
 func readRules(path string) (evaluate.RuleSet, error) {
-	file, err := os.Open(path)
+	data, err := readConfig(path)
 	if err != nil {
 		return evaluate.RuleSet{}, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, snapshotfile.MaxFileBytes+1))
-	if err != nil {
-		return evaluate.RuleSet{}, err
-	}
-	if len(data) > snapshotfile.MaxFileBytes {
-		return evaluate.RuleSet{}, badArgs("rule configuration exceeds 16 MiB")
 	}
 	rules, err := evaluate.ParseConfig(data)
 	if err != nil {
 		return evaluate.RuleSet{}, usageError{err}
 	}
 	return rules, nil
+}
+
+func readConfig(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, snapshotfile.MaxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > snapshotfile.MaxFileBytes {
+		return nil, badArgs("configuration exceeds 16 MiB")
+	}
+	return data, nil
 }
 
 func verdict(passed bool) string {
