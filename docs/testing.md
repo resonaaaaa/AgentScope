@@ -1,6 +1,6 @@
 # AgentScope 测试策略与覆盖范围清单（Testing Strategy & Coverage Inventory）
 
-> **文档定位**：本文档记录 AgentScope 的测试分层、已验证的覆盖范围、运行环境与门控条件、工程保证边界以及当前 CI 策略。设计草案见 [设计草案.md](./design/设计草案.md)，已实现类型参考见 [core-types.md](./design/core-types.md)。
+> **文档定位**：本文档记录 AgentScope 的测试分层、已验证的覆盖范围、运行环境与门控条件、工程保证边界以及当前 CI 策略。设计草案见 [M2 设计草案](./design/M2设计草案.md)，已实现类型参考见 [core-types.md](./design/core-types.md)。
 
 ---
 
@@ -102,6 +102,28 @@ go vet ./...
 
 ---
 
+### M2.3 确定性评估
+
+```bash
+go test -count=1 ./evaluate
+go test -count=1 ./inspect ./diff ./replay ./snapshotfile
+go test -count=1 ./cmd/agentscope
+go test -count=1 ./...
+go vet ./...
+```
+
+| 入口 | 核对内容 |
+| --- | --- |
+| [规则编译](../evaluate/config_test.go) | 版本、字段、重复键、空值、零上限、非法路径和正则，以及 Go 与 JSON 入口的一致性。 |
+| [结果与定位](../evaluate/evaluate_test.go) | 第 9.9 节两份样本各十条判定。复用同一规则集，比较执行顺序、汇总、原始事件位置和输入副本。 |
+| [Run](../evaluate/run_test.go)、[工具](../evaluate/tool_test.go)、[预算](../evaluate/budget_test.go) | 预期失败、仅录制失败、JSON Pointer 与大整数、实际 Started、同名多次违规、两种覆盖缺口、负用量和累计溢出。 |
+| [离线 CLI](../cmd/agentscope/eval_test.go) | 保护凭证和业务值，拒绝诊断文件、摘要损坏和超限配置，核对文本与 JSON、退出码、stderr、短写和写入错误。 |
+| [MySQL CLI](../cmd/agentscope/mysql_test.go) | 保存带 `lookup` 的 Run，导出原始快照，对两种来源执行相同规则。要求 JSON 完全一致，违规指向 Step 下标 0、Sequence 2 和 `eval-call`。 |
+
+离线复现可运行 `go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json`。将文件换成 `eval-rules-fail.json` 后应得到 6 条通过和 1 条证据不足。集成验收使用上文独立测试库的 `TestMySQLCLI` 命令，缺少 `AGENTSCOPE_MYSQL_TEST_DSN` 时该项跳过，需单独记录。
+
+---
+
 ## 4. 测试保证与非保证（Guarantees & Limitations）
 
 ### 已经验证的工程保证
@@ -131,7 +153,7 @@ go vet ./...
 2. **`mysql-integration` Job**
    - 服务容器：`mysql:8.0`（端口 `3306`，库 `agentscope_integration`，配健康检查）。
    - 环境变量：`AGENTSCOPE_MYSQL_TEST_DSN=agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration`。
-   - 依次执行 MySQL 存储、录制重放与 Run 列表、P1 CLI 三组测试，并校验各目标测试实际输出 `PASS`。
+   - 依次执行 MySQL 存储、录制重放与 Run 列表、CLI 集成三组测试，并校验各目标测试实际输出 `PASS`。
 
 > [!NOTE]
 > `gofmt`、`go build ./...` 及容器镜像构建目前作为本地验证步骤执行，尚未写入 `.github/workflows/ci.yml`。

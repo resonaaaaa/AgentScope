@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0.0",
+  "rules": [
+    {"id":"run-success","type":"run.status","expected":"succeeded"},
+    {"id":"stock-output","type":"output.contains","expected":"Stock"},
+    {"id":"must-lookup","type":"tool.required","tool":"lookup"},
+    {"id":"lookup-count","type":"tool.count","tool":"lookup","min":1,"max":2},
+    {"id":"lookup-id","type":"tool.arguments","tool":"lookup","path":"/id","expected":1},
+    {"id":"model-budget","type":"budget.model_calls","max":3},
+    {"id":"token-budget","type":"budget.total_tokens","max":100}
+  ]
+}

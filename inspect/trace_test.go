@@ -105,6 +105,24 @@ func TestInspectInterleavedIncompleteRun(t *testing.T) {
 		events[i].Sequence = uint64(i + 1)
 	}
 	snapshot := recording.Snapshot{Run: run, Events: events}
+	snapshot.Run.RecordingError = &recording.RecordedError{Kind: agentscope.ErrorKindRecording, Message: "write failed"}
+	trace, err := Build(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := trace.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	invalid := snapshot
+	invalid.Run.Output = &agentscope.Message{Role: agentscope.RoleAssistant, Content: "premature"}
+	if _, err := Build(invalid); err == nil {
+		t.Fatal("running snapshot accepted output")
+	}
+	invalid.Run.Output = nil
+	invalid.Run.Error = &recording.RecordedError{Kind: agentscope.ErrorKindAgent, Message: "premature"}
+	if _, err := Build(invalid); err == nil {
+		t.Fatal("running snapshot accepted an execution error")
+	}
 	report, err := NewReport(snapshotfile.LoadedSnapshot{Snapshot: snapshot}, snapshotfile.DiagnosticOptions{})
 	if err != nil {
 		t.Fatal(err)

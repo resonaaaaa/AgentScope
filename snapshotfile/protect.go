@@ -451,11 +451,24 @@ func truncateText(text string, path spec.NormalizedPath, max int, hits pathSet) 
 	if len(text) <= max {
 		return text
 	}
+	hits.add(path)
+	return truncateUTF8(text, max)
+}
+
+// DisplayText masks credentials before shortening report labels.
+func DisplayText(text string, credentials ...string) string {
+	text = ProtectText(text, credentials...)
+	if len(text) <= DefaultMaxTextBytes {
+		return text
+	}
+	return truncateUTF8(text, DefaultMaxTextBytes)
+}
+
+func truncateUTF8(text string, max int) string {
 	end := max - len(truncatedMarker)
 	for end > 0 && !utf8.RuneStart(text[end]) {
 		end--
 	}
-	hits.add(path)
 	return text[:end] + truncatedMarker
 }
 

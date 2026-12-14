@@ -18,7 +18,7 @@ AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试�
 - **Record**：在调用边界以 fail-closed 方式将运行元数据与有序交互事件持久化至 MySQL 8.0。
 - **Replay**：在断网或无真实凭证的离线环境中，按语义严格校验历史请求、返回历史响应或历史错误，并在越界触达真实入口时通过 Tripwire 立即阻断。
 
-> 当前已交付 **里程碑一（M1：核心录制与离线重放）**；Diff、Evaluator、回归测试集与 Dashboard 属于后续里程碑规划。
+> 已实现录制、离线重放、轨迹检查与对比，以及 M2.3 的确定性评估。回归测试集与 Dashboard 仍在规划中。
 
 ---
 
@@ -233,6 +233,23 @@ DEEPSEEK_MODEL=deepseek-chat go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d
 
 ---
 
+## 9. 评估一条历史轨迹
+
+`eval` 从原始 Replay Snapshot 或 MySQL 读取一次 Run，按配置顺序检查全部规则。离线示例只读取仓库中的合成数据，无需模型密钥和数据库。
+
+```bash
+go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json
+go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-fail.json --json
+```
+
+第一组 6 条规则全部通过。第二组增加了总用量上限 100 Tokens。基线只报告了 12 Tokens，第 4 步缺少 Usage，因此无法确认整次运行在预算内。报告会给出 `insufficient_evidence` 和原始事件序号 8。已有证据确认违规时，原因是 `assertion_failed`。
+
+数据库入口为 `agentscope eval run RUN_ID --rules rules.json`，使用 `AGENTSCOPE_MYSQL_DSN`。规则文件的版本为 `1.0.0`，支持 Run 结果、工具调用和用量预算共 12 种规则。参数见[第 9.8 节](docs/design/M2设计草案.md)和[配置样本](testdata/eval-rules-fail.json)。Diagnostic Export 可能已脱敏或截断，只能用于检查。
+
+在 CI 中直接调用 `go build ./cmd/agentscope` 生成的程序，以保留原始退出码。`0` 表示全部通过，`1` 表示已有完整报告且至少一条规则未通过，`2` 表示参数或配置有误，`3` 表示读取、执行或报告写入失败。
+
+---
+
 <a id="english-documentation"></a>
 
 ## 1. What Is AgentScope
@@ -245,7 +262,7 @@ Instead of forcing you to rewrite your Agent onto a proprietary loop, AgentScope
 - **Record**: Captures run metadata and ordered boundary events into MySQL 8.0 with fail-closed durability.
 - **Replay**: Reproduces a recorded execution strictly offline—without network access or API keys—by semantically matching every model/tool request, restoring historical responses or errors, and blocking unintended real calls with Tripwires.
 
-> **Current Status**: **Milestone 1 (Core Recording & Strict Offline Replay)** is implemented and verified. Diff, Evaluator, Regression Suite, and Dashboard are planned for upcoming milestones.
+> AgentScope supports recording, offline replay, inspection, trace comparison and deterministic evaluation. Regression suites and the dashboard are planned.
 
 ---
 
@@ -493,6 +510,18 @@ The synthetic files exercise repeated `lookup` calls and a candidate recording t
 Diff compares original Run data and Replay Snapshots. Use `inspect snapshot` to view Diagnostic Exports, whose transformed values cannot support exact comparison. The report shows field paths and safe summaries. Default text hides unchanged steps, `--show-unchanged` expands them, and JSON always includes the full comparable alignment. First Divergence identifies the earliest confirmed execution change. Subsequent Difference describes execution order. Conditions, metrics, and observation gaps are reported independently.
 
 Diff compares two recorded histories in memory. Replay matches incoming calls against a single recording and stops on the first mismatch. Diff exits with `0` after a successful comparison, including when differences exist. Invalid arguments or configuration return `2`. File, storage, structure, or alignment limit errors return `3`.
+
+## 11. Evaluate a Recorded Trace
+
+```bash
+go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json
+go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-fail.json --json
+go run ./cmd/agentscope eval run RUN_ID --rules rules.json
+```
+
+The first six rules pass offline. The seventh rule in the [second file](testdata/eval-rules-fail.json) caps total tokens at 100. The first call reported 12 tokens, but Step 4 omitted usage. The report identifies that gap at Sequence 8 as `insufficient_evidence`. A proven violation yields `assertion_failed`. Both outcomes fail the rule. Every rule runs in declaration order.
+
+Use original Replay Snapshots for file evaluation. Diagnostic Exports are rejected because redaction can change the evidence. The database source uses `AGENTSCOPE_MYSQL_DSN`. Neither source runs the agent. For CI, invoke the compiled binary directly to preserve exit codes. All rules passing returns `0`, a completed report with failed rules returns `1`, invalid arguments or configuration return `2`, and input, execution or output errors return `3`.
 
 ## License
 

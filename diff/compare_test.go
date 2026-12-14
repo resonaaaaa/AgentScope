@@ -217,6 +217,14 @@ func TestIncompleteTailAndKnownFailure(t *testing.T) {
 func TestRejectInvalidAndBoundedInputs(t *testing.T) {
 	a := trace("a", model("prompt"), tool("lookup", "{}"))
 	b := trace("b", model("prompt"), tool("lookup", "{}"))
+	running := trace("running")
+	running.Run.FinishedAt = nil
+	running.Run.Status = recording.RunRunning
+	running.Run.RecordingStatus = recording.RecordingPending
+	running.Run.LastSequence = 1
+	if _, err := Compare(Input{Trace: a}, Input{Trace: running}, Options{}); !errors.Is(err, ErrInvalidTrace) {
+		t.Fatalf("premature result error = %v", err)
+	}
 	if _, err := Compare(Input{Trace: a, Format: snapshotfile.DiagnosticExport}, Input{Trace: b}, Options{}); !errors.Is(err, ErrDiagnosticExport) {
 		t.Fatalf("diagnostic error = %v", err)
 	}
