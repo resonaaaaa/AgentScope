@@ -1,0 +1,127 @@
+package agentscope
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+)
+
+type scopeState uint8
+
+const (
+	scopeClosed scopeState = iota
+	scopeOpen
+	scopeClosing
+)
+
+// Scope owns its registration state and registry snapshot. Injected resources
+// remain caller-owned and must stay available while runs are active.
+type Scope struct {
+	mu     sync.Mutex
+	state  scopeState
+	config ScopeConfig
+	active map[string]*Run
+}
+
+func missing(dep any) bool {
+	v := reflect.ValueOf(dep)
+	switch v.Kind() {
+	case reflect.Invalid:
+		return true
+	case reflect.Pointer, reflect.Map, reflect.Func, reflect.Chan, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
+}
+
+func NewScope(config ScopeConfig) (*Scope, error) {
+	switch config.Mode {
+	case ModeLive:
+	case ModeRecord:
+		if missing(config.Recorder) {
+			return nil, validationError("NewScope", "", ErrInvalidConfig, errors.New("recorder required"))
+		}
+	case ModeReplay:
+		if missing(config.SnapshotReader) {
+			return nil, validationError("NewScope", "", ErrInvalidConfig, errors.New("snapshot reader required"))
+		}
+	default:
+		return nil, validationError("NewScope", "", ErrInvalidConfig, errors.New("invalid mode"))
+	}
+	config.ToolRegistry = config.ToolRegistry.snapshot()
+	return &Scope{config: config, state: scopeOpen, active: make(map[string]*Run)}, nil
+}
+
+func (s *Scope) ToolRegistry() *ToolRegistry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.config.ToolRegistry
+}
+
+// StartRun reserves the run before performing any recording I/O.
+func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error) {
+	if ctx == nil {
+		return nil, validationError("StartRun", "", ErrInvalidConfig, nil)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var options RunOptions
+	if opts.Metadata != nil {
+		options.Metadata = make(map[string]json.RawMessage, len(opts.Metadata))
+	}
+	for key, value := range opts.Metadata {
+		if strings.TrimSpace(key) == "" || !json.Valid(value) {
+			return nil, validationError("StartRun", "", ErrInvalidConfig, errors.New("invalid run metadata"))
+		}
+		options.Metadata[key] = slices.Clone(value)
+	}
+	payload, err := json.Marshal(options)
+	if err != nil {
+		return nil, validationError("StartRun", "", ErrInvalidConfig, err)
+	}
+	r := &Run{id: newID(), scope: s, parent: ctx, state: runOpen, options: options, active: make(map[string]*operation)}
+	s.mu.Lock()
+	if s.state != scopeOpen {
+		s.mu.Unlock()
+		return nil, validationError("StartRun", "", ErrScopeClosed, nil)
+	}
+	if s.config.Mode == ModeRecord {
+		r.events.recorder = s.config.Recorder
+	}
+	r.events.runID = r.id
+	s.active[r.id] = r
+	s.mu.Unlock()
+
+	if err := r.events.commit(ctx, ExecutionEvent{Kind: EventRunStarted, Payload: payload}, FailureStageStartedRecording); err != nil {
+		s.unregister(r)
+		return nil, err
+	}
+	return r, nil
+}
+
+func (s *Scope) unregister(r *Run) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.active, r.id)
+}
+
+func (s *Scope) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == scopeClosed {
+		return nil
+	}
+	if len(s.active) > 0 {
+		return validationError("Close", "", ErrScopeHasActiveRuns, nil)
+	}
+	s.state = scopeClosing
+	s.active = nil
+	s.config = ScopeConfig{}
+	s.state = scopeClosed
+	return nil
+}

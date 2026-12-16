@@ -35,11 +35,28 @@ type RegisteredTool struct {
 
 // ToolRegistry stores tools by name.
 type ToolRegistry struct {
-	tools map[string]RegisteredTool
+	tools  map[string]RegisteredTool
+	frozen bool
+	order  []string
+}
+
+func (tr *ToolRegistry) snapshot() *ToolRegistry {
+	if tr == nil {
+		return nil
+	}
+	copy := &ToolRegistry{frozen: true, tools: make(map[string]RegisteredTool, len(tr.tools)), order: slices.Clone(tr.order)}
+	for name, tool := range tr.tools {
+		tool.Definition.Parameters = slices.Clone(tool.Definition.Parameters)
+		copy.tools[name] = tool
+	}
+	return copy
 }
 
 // Register adds a tool after validating its name, schema JSON, and executor.
 func (tr *ToolRegistry) Register(tool RegisteredTool) error {
+	if tr.frozen {
+		return ErrToolRegistryFrozen
+	}
 	name := tool.Definition.Name
 	if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
 		return errors.New("invalid tool name")
@@ -58,16 +75,18 @@ func (tr *ToolRegistry) Register(tool RegisteredTool) error {
 	}
 	tool.Definition.Parameters = slices.Clone(tool.Definition.Parameters)
 	tr.tools[name] = tool
+	tr.order = append(tr.order, name)
 	return nil
 }
 
-// Definitions returns definitions sorted by name, independent of the registry.
+// Definitions returns copies in registration order for SDK snapshots and
+// in the original name order for standalone registries.
 func (tr *ToolRegistry) Definitions() []ToolDefinition {
-	names := make([]string, 0, len(tr.tools))
-	for name := range tr.tools {
-		names = append(names, name)
+	names := tr.order
+	if !tr.frozen {
+		names = slices.Clone(names)
+		slices.Sort(names)
 	}
-	slices.Sort(names)
 
 	definitions := make([]ToolDefinition, 0, len(names))
 	for _, name := range names {
