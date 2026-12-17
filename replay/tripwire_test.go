@@ -94,9 +94,9 @@ func (f replayTestToolFunc) Execute(ctx context.Context, args json.RawMessage) (
 	return f(ctx, args)
 }
 
-func lookupTools(t *testing.T, executor agentscope.ToolExecutor) *agentscope.ToolRegistry {
+func lookupTools(t *testing.T, executor agentscope.LegacyToolExecutor) *agentscope.LegacyToolRegistry {
 	t.Helper()
-	var registry agentscope.ToolRegistry
+	var registry agentscope.LegacyToolRegistry
 	if err := registry.Register(agentscope.RegisteredTool{
 		Definition: agentscope.ToolDefinition{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)},
 		Executor:   executor,
@@ -212,7 +212,7 @@ func TestReplayRunGuardsRealDependencies(t *testing.T) {
 				t.Fatal(err)
 			}
 			var model agentscope.Model = replayModel
-			var tool agentscope.ToolExecutor = replayTool
+			var tool agentscope.LegacyToolExecutor = replayTool
 			switch tt.guard {
 			case "deepseek":
 				model = guardedModel

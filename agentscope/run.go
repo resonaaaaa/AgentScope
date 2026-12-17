@@ -19,6 +19,10 @@ const (
 
 // Run coordinates a single execution. The lifecycle lock never spans recording.
 type Run struct {
+	mode    Mode
+	history *replaySession
+	used    map[identity]bool
+	models  map[string]*modelRecord
 	id      string
 	scope   *Scope
 	parent  context.Context
@@ -47,12 +51,10 @@ func (o RunOutcome) valid() bool {
 }
 
 // Finish commits the agent outcome once. An active operation leaves the run open.
+// The final write uses a bounded cleanup context detached from caller cancellation.
 func (r *Run) Finish(ctx context.Context, outcome RunOutcome) error {
 	if ctx == nil || !outcome.valid() {
 		return validationError("Finish", r.id, ErrInvalidConfig, errors.New("invalid context or outcome"))
-	}
-	if err := ctx.Err(); err != nil {
-		return err
 	}
 	payload, err := json.Marshal(outcome)
 	if err != nil {
@@ -70,7 +72,9 @@ func (r *Run) Finish(ctx context.Context, outcome RunOutcome) error {
 	r.state = runFinishing
 	r.mu.Unlock()
 
-	err = r.events.commit(ctx, ExecutionEvent{Kind: EventRunFinished, Payload: payload}, FailureStageRunFinish)
+	cleanup, cancel := cleanupContext(ctx)
+	err = r.events.commit(cleanup, ExecutionEvent{Kind: EventRunFinished, Payload: payload}, FailureStageRunFinish)
+	cancel()
 	r.mu.Lock()
 	r.state = runFinished
 	if err != nil {
@@ -95,11 +99,14 @@ const (
 )
 
 type operation struct {
-	run     *Run
-	id      string
-	ctx     context.Context
-	cleanup func()
-	state   operationState // protected by run.mu
+	response ModelResponse
+	start    callStart
+	history  *historicalCall
+	run      *Run
+	id       string
+	ctx      context.Context
+	cleanup  func()
+	state    operationState // protected by run.mu
 }
 
 var errOperationClosed = errors.New("operation is not running")
@@ -170,5 +177,11 @@ func (op *operation) release(state operationState) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	op.state = state
+	if record := r.models[op.id]; record != nil {
+		record.state = state
+		if state == opSucceeded {
+			record.response = op.response
+		}
+	}
 	delete(r.active, op.id)
 }

@@ -15,9 +15,9 @@ import (
 	"github.com/resonaaaaa/AgentScope/internal/demotools"
 )
 
-func mustDemoRegistry(t *testing.T) *agentscope.ToolRegistry {
+func mustDemoRegistry(t *testing.T) *agentscope.LegacyToolRegistry {
 	t.Helper()
-	registry := &agentscope.ToolRegistry{}
+	registry := &agentscope.LegacyToolRegistry{}
 	for _, tool := range demotools.ProductTools() {
 		if err := registry.Register(tool); err != nil {
 			t.Fatal(err)

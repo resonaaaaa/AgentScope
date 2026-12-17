@@ -22,7 +22,8 @@ type ScopeConfig struct {
 }
 
 type RunOptions struct {
-	Metadata map[string]json.RawMessage
+	ReplaySourceRunID string
+	Metadata          map[string]json.RawMessage
 }
 
 type RunStatus string
@@ -77,9 +78,11 @@ var (
 	ErrRecording          = errors.New("recording failed")
 	ErrRecordingIntegrity = errors.New("recording integrity error")
 
-	ErrReplayMismatch        = errors.New("replay mismatch")
-	ErrReplayIntegrity       = errors.New("replay integrity error")
-	ErrReplayAlreadyConsumed = errors.New("replay record already consumed")
+	ErrReplayMismatch             = errors.New("replay mismatch")
+	ErrReplayAmbiguous            = errors.New("ambiguous replay identity")
+	ErrModelInvocationAlreadyUsed = errors.New("model invocation already used")
+	ErrReplayIntegrity            = errors.New("replay integrity error")
+	ErrReplayAlreadyConsumed      = errors.New("replay record already consumed")
 )
 
 type SDKError struct {
@@ -110,7 +113,11 @@ const (
 )
 
 func (e *SDKError) Error() string {
-	return fmt.Sprintf("%s (%s, run=%s, call=%s): %v", e.Operation, e.Stage, e.RunID, e.CallID, e.Kind)
+	message := fmt.Sprintf("%s (%s, run=%s, call=%s): %v", e.Operation, e.Stage, e.RunID, e.CallID, e.Kind)
+	if e.Cause != nil {
+		return fmt.Sprintf("%s: %v", message, e.Cause)
+	}
+	return message
 }
 
 func (e *SDKError) Is(target error) bool { return target == e.Kind }

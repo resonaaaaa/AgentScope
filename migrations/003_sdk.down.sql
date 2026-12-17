@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS sdk_events;
+DROP TABLE IF EXISTS sdk_runs;

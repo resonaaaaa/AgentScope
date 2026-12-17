@@ -33,7 +33,7 @@ type TripwireToolExecutor struct {
 	Name string
 }
 
-var _ agentscope.ToolExecutor = (*TripwireToolExecutor)(nil)
+var _ agentscope.LegacyToolExecutor = (*TripwireToolExecutor)(nil)
 
 func (t *TripwireToolExecutor) Execute(context.Context, json.RawMessage) (json.RawMessage, error) {
 	var name string

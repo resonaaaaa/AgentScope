@@ -13,18 +13,18 @@ import (
 // RecordingToolExecutor records one registered tool's execution boundaries.
 type RecordingToolExecutor struct {
 	name     string
-	executor agentscope.ToolExecutor
+	executor agentscope.LegacyToolExecutor
 	recorder Recorder
 	runID    string
 }
 
-var _ agentscope.ToolExecutor = (*RecordingToolExecutor)(nil)
+var _ agentscope.LegacyToolExecutor = (*RecordingToolExecutor)(nil)
 
 func validName(name string) bool {
 	return strings.TrimSpace(name) != "" && strings.TrimSpace(name) == name
 }
 
-func NewRecordingToolExecutor(name string, executor agentscope.ToolExecutor, recorder Recorder, runID string) (*RecordingToolExecutor, error) {
+func NewRecordingToolExecutor(name string, executor agentscope.LegacyToolExecutor, recorder Recorder, runID string) (*RecordingToolExecutor, error) {
 	if !validName(name) || !validName(runID) || executor == nil || recorder == nil {
 		return nil, errors.New("recording tool requires name, executor, recorder, and valid run ID")
 	}

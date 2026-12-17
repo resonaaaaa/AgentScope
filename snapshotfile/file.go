@@ -238,11 +238,15 @@ func writeEnvelope(dst io.Writer, format Format, payload []byte) error {
 	if _, err := decodePayload(format, payload); err != nil {
 		return err
 	}
-	digest, err := payloadDigest(format, SchemaVersion, payload)
+	return writeVersion(dst, format, SchemaVersion, payload)
+}
+
+func writeVersion(dst io.Writer, format Format, version string, payload []byte) error {
+	digest, err := payloadDigest(format, version, payload)
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(envelope{Format: format, SchemaVersion: SchemaVersion, Payload: payload, Integrity: integrity{Algorithm: "sha256", Digest: digest}})
+	data, err := json.Marshal(envelope{Format: format, SchemaVersion: version, Payload: payload, Integrity: integrity{Algorithm: "sha256", Digest: digest}})
 	if err != nil {
 		return err
 	}

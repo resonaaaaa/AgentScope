@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +20,54 @@ type testReader struct{}
 func (testReader) Snapshot(context.Context, string) ([]ExecutionEvent, error) { return nil, nil }
 
 var success = RunOutcome{Status: RunStatusSucceeded}
+
+func TestRunFinishCleanupContext(t *testing.T) {
+	for _, timing := range []string{"before Finish", "during final write"} {
+		t.Run(timing, func(t *testing.T) {
+			type contextKey struct{}
+			caller, cancel := context.WithCancel(context.WithValue(t.Context(), contextKey{}, "request"))
+			defer cancel()
+			var writes int
+			scope, run := startTestRun(t, t.Context(), func(ctx context.Context, event ExecutionEvent) error {
+				if event.Kind != EventRunFinished {
+					return nil
+				}
+				writes++
+				cancel()
+				if ctx.Err() != nil || ctx.Value(contextKey{}) != "request" {
+					t.Fatalf("cleanup context lost values or inherited cancellation: %v", ctx.Err())
+				}
+				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) <= 0 || time.Until(deadline) > 10*time.Second {
+					t.Fatalf("unexpected cleanup deadline: %v", deadline)
+				}
+				return nil
+			})
+			if timing == "before Finish" {
+				cancel()
+			}
+			requireKind(t, run.Finish(caller, success), nil)
+			if writes != 1 {
+				t.Fatalf("final writes = %d, want 1", writes)
+			}
+			requireKind(t, scope.Close(), nil)
+		})
+	}
+}
+
+func TestSDKErrorIncludesCause(t *testing.T) {
+	cause := errors.New("storage unavailable")
+	err := &SDKError{Kind: ErrRecording, Operation: "Finish", Stage: FailureStageRunFinish, Cause: cause}
+	for _, part := range []string{ErrRecording.Error(), cause.Error()} {
+		if !strings.Contains(err.Error(), part) {
+			t.Fatalf("Error() = %q, want %q", err.Error(), part)
+		}
+	}
+	requireKind(t, err, ErrRecording)
+	requireKind(t, err, cause)
+	if errors.Unwrap(err) != cause {
+		t.Fatal("Unwrap did not return the original cause")
+	}
+}
 
 func TestRunFinalizationBoundary(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -91,14 +140,14 @@ func TestSDKConfigAndLifecycle(t *testing.T) {
 		}
 	}
 	registry := new(ToolRegistry)
-	executor := toolExecutorFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) { return nil, nil })
-	requireKind(t, registry.Register(registeredTool("z", executor)), nil)
-	requireKind(t, registry.Register(registeredTool("a", executor)), nil)
-	scope, err := NewScope(ScopeConfig{Mode: ModeReplay, SnapshotReader: testReader{}, ToolRegistry: registry})
+	executor := ToolExecutorFunc(func(context.Context, ToolCallRequest) (ToolResult, error) { return ToolResult{}, nil })
+	requireKind(t, registry.Register(ToolDefinition{Name: "z", Parameters: json.RawMessage("{}")}, executor), nil)
+	requireKind(t, registry.Register(ToolDefinition{Name: "a", Parameters: json.RawMessage("{}")}, executor), nil)
+	scope, err := NewScope(ScopeConfig{Mode: ModeLive, ToolRegistry: registry})
 	requireKind(t, err, nil)
 	snapshot := scope.ToolRegistry()
-	requireKind(t, snapshot.Register(registeredTool("other", executor)), ErrToolRegistryFrozen)
-	requireKind(t, registry.Register(registeredTool("other", executor)), nil)
+	requireKind(t, snapshot.Register(ToolDefinition{Name: "other", Parameters: json.RawMessage("{}")}, executor), ErrToolRegistryFrozen)
+	requireKind(t, registry.Register(ToolDefinition{Name: "other", Parameters: json.RawMessage("{}")}, executor), nil)
 	defs := snapshot.Definitions()
 	defs[0].Parameters[0] = '!'
 	if len(defs) != 2 || defs[0].Name != "z" || snapshot.Definitions()[0].Parameters[0] != '{' {

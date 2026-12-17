@@ -15,7 +15,7 @@ type ReplayToolExecutor struct {
 	session *Session
 }
 
-var _ agentscope.ToolExecutor = (*ReplayToolExecutor)(nil)
+var _ agentscope.LegacyToolExecutor = (*ReplayToolExecutor)(nil)
 
 func NewReplayToolExecutor(name string, session *Session) (*ReplayToolExecutor, error) {
 	if session == nil || name == "" || strings.TrimSpace(name) != name {

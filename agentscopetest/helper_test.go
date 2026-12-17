@@ -26,7 +26,7 @@ var lookup = agentscope.ToolDefinition{Name: "lookup", Parameters: json.RawMessa
 const input = "Check stock."
 
 func executeFor(config demoagent.AgentConfig) agentscopetest.ExecuteAgent {
-	return func(ctx context.Context, input string, model agentscope.Model, tools *agentscope.ToolRegistry) (agentscope.Message, error) {
+	return func(ctx context.Context, input string, model agentscope.Model, tools *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 		return demoagent.NewAgent(model, tools, config).Run(ctx, input)
 	}
 }
@@ -75,7 +75,7 @@ func TestStrictReplay(t *testing.T) {
 	result, err := run(executeFor(changed))
 	assertReplay(t, result, err, regression.Failed, replay.ErrKindRequestMismatch, 2)
 
-	result, err = run(func(ctx context.Context, input string, model agentscope.Model, tools *agentscope.ToolRegistry) (agentscope.Message, error) {
+	result, err = run(func(ctx context.Context, input string, model agentscope.Model, tools *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 		response, err := model.Generate(ctx, agentscope.ModelRequest{Model: cfg.ModelName, Messages: []agentscope.Message{{Role: agentscope.RoleSystem, Content: cfg.SystemPrompt}, {Role: agentscope.RoleUser, Content: input}}, Tools: tools.Definitions()})
 		if err != nil {
 			return agentscope.Message{}, err
@@ -88,11 +88,11 @@ func TestStrictReplay(t *testing.T) {
 		t.Fatal(result.Replay)
 	}
 
-	result, err = run(func(context.Context, string, agentscope.Model, *agentscope.ToolRegistry) (agentscope.Message, error) {
+	result, err = run(func(context.Context, string, agentscope.Model, *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 		return agentscope.Message{Role: agentscope.RoleAssistant, Content: `{"available":true}`}, nil
 	})
 	assertReplay(t, result, err, regression.Failed, replay.ErrKindUnconsumedEvents, 2)
-	result, err = run(func(ctx context.Context, input string, model agentscope.Model, tools *agentscope.ToolRegistry) (agentscope.Message, error) {
+	result, err = run(func(ctx context.Context, input string, model agentscope.Model, tools *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 		msg, err := executeFor(cfg)(ctx, input, model, tools)
 		if err != nil {
 			return msg, err
@@ -121,7 +121,7 @@ func TestReplayGuardsAndRejectedSources(t *testing.T) {
 		name    string
 		execute agentscopetest.ExecuteAgent
 	}{
-		{"http", func(ctx context.Context, _ string, _ agentscope.Model, _ *agentscope.ToolRegistry) (agentscope.Message, error) {
+		{"http", func(ctx context.Context, _ string, _ agentscope.Model, _ *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 			client := &http.Client{Transport: &replay.TripwireRoundTripper{Target: "guarded"}}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://fixture.invalid", nil)
 			if err != nil {
@@ -134,7 +134,7 @@ func TestReplayGuardsAndRejectedSources(t *testing.T) {
 			}
 			return agentscope.Message{}, err
 		}},
-		{"tool", func(ctx context.Context, _ string, _ agentscope.Model, _ *agentscope.ToolRegistry) (agentscope.Message, error) {
+		{"tool", func(ctx context.Context, _ string, _ agentscope.Model, _ *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 			result, err := (&replay.TripwireToolExecutor{Name: "guarded"}).Execute(ctx, json.RawMessage("{}"))
 			if result != nil {
 				t.Error("unexpected tool output")
@@ -166,7 +166,7 @@ func TestReplayGuardsAndRejectedSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, raw := range [][]byte{diagnostic.Bytes(), incomplete.Bytes(), bytes.Replace(data, []byte("Check stock."), []byte("Check inventory."), 1)} {
-		r, err := agentscopetest.ReplayCase(t.Context(), bytes.NewReader(raw), input, compareConfig, nil, nil, func(context.Context, string, agentscope.Model, *agentscope.ToolRegistry) (agentscope.Message, error) {
+		r, err := agentscopetest.ReplayCase(t.Context(), bytes.NewReader(raw), input, compareConfig, nil, nil, func(context.Context, string, agentscope.Model, *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 			t.Fatal("invalid replay executed the Agent")
 			return agentscope.Message{}, nil
 		})
@@ -203,7 +203,7 @@ func TestRecordedFailureAndReplay(t *testing.T) {
 	result, err = agentscopetest.ReplayCase(t.Context(), &buf, input, compareConfig, nil, rule, executeFor(cfg))
 	agentscopetest.RequirePass(t, result, err)
 	ctx, cancel := context.WithCancel(t.Context())
-	result, _, err = agentscopetest.RecordCase(ctx, opts, func(context.Context, string, agentscope.Model, *agentscope.ToolRegistry) (agentscope.Message, error) {
+	result, _, err = agentscopetest.RecordCase(ctx, opts, func(context.Context, string, agentscope.Model, *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 		cancel()
 		return agentscope.Message{}, ctx.Err()
 	})

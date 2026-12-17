@@ -36,7 +36,7 @@ func (f fakeTool) Execute(ctx context.Context, arguments json.RawMessage) (json.
 	return f.execute(ctx, arguments)
 }
 
-func registerFakeTool(t *testing.T, registry *agentscope.ToolRegistry, name string, tool fakeTool) {
+func registerFakeTool(t *testing.T, registry *agentscope.LegacyToolRegistry, name string, tool fakeTool) {
 	t.Helper()
 	if err := registry.Register(agentscope.RegisteredTool{
 		Definition: agentscope.ToolDefinition{Name: name, Parameters: json.RawMessage(`{"type":"object"}`)},
@@ -78,7 +78,7 @@ func TestAgentFinalAnswer(t *testing.T) {
 }
 
 func TestAgentToolConversation(t *testing.T) {
-	var registry agentscope.ToolRegistry
+	var registry agentscope.LegacyToolRegistry
 	ctx := context.WithValue(context.Background(), struct{}{}, "run")
 	call := agentscope.ToolCall{ID: "call_1", Name: "get_product_info", Arguments: json.RawMessage(`{"id":"P1001"}`)}
 	toolResult := json.RawMessage(`{"status":"approved"}`)
@@ -126,7 +126,7 @@ func TestAgentToolConversation(t *testing.T) {
 }
 
 func TestAgentSequentialToolCalls(t *testing.T) {
-	var registry agentscope.ToolRegistry
+	var registry agentscope.LegacyToolRegistry
 	toolCalls := 0
 	registerFakeTool(t, &registry, "lookup", fakeTool{execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		toolCalls++
@@ -175,13 +175,13 @@ func TestAgentToolAndResponseErrors(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			var registry agentscope.ToolRegistry
+			var registry agentscope.LegacyToolRegistry
 			tool := tt.tool
 			if tool.execute == nil {
 				tool.execute = func(context.Context, json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{}`), nil }
 			}
 			registerFakeTool(t, &registry, "lookup", tool)
-			var registryPtr *agentscope.ToolRegistry = &registry
+			var registryPtr *agentscope.LegacyToolRegistry = &registry
 			if tt.noRegistry {
 				registryPtr = nil
 			}
@@ -194,7 +194,7 @@ func TestAgentToolAndResponseErrors(t *testing.T) {
 }
 
 func TestAgentInvalidToolCallID(t *testing.T) {
-	var registry agentscope.ToolRegistry
+	var registry agentscope.LegacyToolRegistry
 	toolCalls := 0
 	registerFakeTool(t, &registry, "lookup", fakeTool{execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		toolCalls++
@@ -210,7 +210,7 @@ func TestAgentInvalidToolCallID(t *testing.T) {
 }
 
 func TestAgentMaxCallsSkipsTool(t *testing.T) {
-	var registry agentscope.ToolRegistry
+	var registry agentscope.LegacyToolRegistry
 	toolCalled := false
 	registerFakeTool(t, &registry, "lookup", fakeTool{execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		toolCalled = true
@@ -223,7 +223,7 @@ func TestAgentMaxCallsSkipsTool(t *testing.T) {
 }
 
 func TestAgentLengthWithToolCallSkipsTool(t *testing.T) {
-	var registry agentscope.ToolRegistry
+	var registry agentscope.LegacyToolRegistry
 	toolCalls := 0
 	registerFakeTool(t, &registry, "lookup", fakeTool{execute: func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		toolCalls++

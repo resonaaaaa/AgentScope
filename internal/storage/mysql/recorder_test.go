@@ -61,7 +61,8 @@ func TestMySQLRecorder(t *testing.T) {
 	if err := MigrateUp(ctx, dsn); err != nil {
 		t.Fatalf("idempotent MigrateUp failed: %v", err)
 	}
-	if err := MigrateDown(ctx, dsn, 1); err != nil {
+	// Roll back the SDK tables and the run-query indexes.
+	if err := MigrateDown(ctx, dsn, 2); err != nil {
 		t.Fatalf("MigrateDown failed: %v", err)
 	}
 	var indexes int
@@ -76,6 +77,36 @@ func TestMySQLRecorder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("SDK event and outcome", func(t *testing.T) {
+		store := r.SDK()
+		scope, err := agentscope.NewScope(agentscope.ScopeConfig{Mode: agentscope.ModeRecord, Recorder: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := scope.StartRun(ctx, agentscope.RunOptions{Metadata: map[string]json.RawMessage{"sample": []byte("42")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = run.ModelCall(ctx, agentscope.ModelRequest{}, agentscope.ModelExecutorFunc(func(context.Context, agentscope.ModelRequest) (agentscope.ModelResponse, error) {
+			return agentscope.ModelResponse{}, nil
+		}), agentscope.ModelCallOptions{InvocationKey: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = run.Finish(ctx, agentscope.RunOutcome{Status: agentscope.RunStatusSucceeded}); err != nil {
+			t.Fatal(err)
+		}
+		events, err := store.Snapshot(ctx, run.ID())
+		if err != nil || len(events) != 4 || !strings.Contains(string(events[0].Payload), "sample") {
+			t.Fatal(events, err)
+		}
+		if err = store.Append(ctx, events[3]); err != nil {
+			t.Fatal(err)
+		}
+		if err = scope.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
 	appendEvent := func(t *testing.T, event recording.ExecutionEvent) {
 		t.Helper()
 		if err := r.Append(ctx, event); err != nil {

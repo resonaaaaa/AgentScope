@@ -157,7 +157,7 @@ func runLive(ctx context.Context, opts demoOptions, config demoConfig, output io
 	if err != nil {
 		return err
 	}
-	registry := &agentscope.ToolRegistry{}
+	registry := &agentscope.LegacyToolRegistry{}
 	for _, tool := range demotools.ProductTools() {
 		if err := registry.Register(tool); err != nil {
 			return fmt.Errorf("register tool %q: %w", tool.Definition.Name, err)
@@ -207,7 +207,7 @@ func recordDemo(ctx context.Context, recorder recording.Recorder, model agentsco
 	if err != nil {
 		return fmt.Errorf("record DeepSeek model: %w", err)
 	}
-	registry := &agentscope.ToolRegistry{}
+	registry := &agentscope.LegacyToolRegistry{}
 	for _, tool := range demotools.ProductTools() {
 		wrapped, err := recording.NewRecordingToolExecutor(tool.Definition.Name, tool.Executor, recorder, runID)
 		if err != nil {
@@ -264,7 +264,7 @@ func runReplay(ctx context.Context, reader replay.SnapshotReader, opts demoOptio
 	if err != nil {
 		return fmt.Errorf("create replay model: %w", err)
 	}
-	registry := &agentscope.ToolRegistry{}
+	registry := &agentscope.LegacyToolRegistry{}
 	for _, tool := range demotools.ProductTools() {
 		replayTool, err := replay.NewReplayToolExecutor(tool.Definition.Name, session)
 		if err != nil {
@@ -352,7 +352,7 @@ func buildDemoAgentConfig(modelName string) (demoagent.AgentConfig, demoAgentSna
 	return agentConfig, snapshot, configJSON, nil
 }
 
-func executeDemoAgent(model agentscope.Model, registry *agentscope.ToolRegistry, config demoagent.AgentConfig, input string) func(context.Context) (agentscope.Message, error) {
+func executeDemoAgent(model agentscope.Model, registry *agentscope.LegacyToolRegistry, config demoagent.AgentConfig, input string) func(context.Context) (agentscope.Message, error) {
 	agent := demoagent.NewAgent(model, registry, config)
 	return func(ctx context.Context) (agentscope.Message, error) {
 		answer, err := agent.Run(ctx, input)

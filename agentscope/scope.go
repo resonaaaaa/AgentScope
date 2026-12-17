@@ -70,7 +70,7 @@ func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var options RunOptions
+	options := RunOptions{ReplaySourceRunID: opts.ReplaySourceRunID}
 	if opts.Metadata != nil {
 		options.Metadata = make(map[string]json.RawMessage, len(opts.Metadata))
 	}
@@ -90,6 +90,14 @@ func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error) {
 		s.mu.Unlock()
 		return nil, validationError("StartRun", "", ErrScopeClosed, nil)
 	}
+	r.mode = s.config.Mode
+	if (r.mode == ModeReplay) != (opts.ReplaySourceRunID != "") || strings.TrimSpace(opts.ReplaySourceRunID) != opts.ReplaySourceRunID {
+		s.mu.Unlock()
+		return nil, validationError("StartRun", "", ErrInvalidConfig, nil)
+	}
+	reader := s.config.SnapshotReader
+	r.models = make(map[string]*modelRecord)
+	r.used = make(map[identity]bool)
 	if s.config.Mode == ModeRecord {
 		r.events.recorder = s.config.Recorder
 	}
@@ -97,6 +105,16 @@ func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error) {
 	s.active[r.id] = r
 	s.mu.Unlock()
 
+	if r.mode == ModeReplay {
+		events, readErr := reader.Snapshot(ctx, opts.ReplaySourceRunID)
+		if readErr == nil {
+			r.history, readErr = indexHistory(opts.ReplaySourceRunID, events)
+		}
+		if readErr != nil {
+			s.unregister(r)
+			return nil, readErr
+		}
+	}
 	if err := r.events.commit(ctx, ExecutionEvent{Kind: EventRunStarted, Payload: payload}, FailureStageStartedRecording); err != nil {
 		s.unregister(r)
 		return nil, err

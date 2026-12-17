@@ -22,6 +22,7 @@ type memoryRun struct {
 
 // InMemoryRecorder keeps append-only events for a process-local Run.
 type InMemoryRecorder struct {
+	sdk  map[string]*sdkRun
 	mu   sync.Mutex
 	runs map[string]*memoryRun
 }

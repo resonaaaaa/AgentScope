@@ -323,7 +323,7 @@ func recordDemoFixture(t *testing.T, recorder *recording.InMemoryRecorder, runID
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := &agentscope.ToolRegistry{}
+	registry := &agentscope.LegacyToolRegistry{}
 	for _, tool := range demotools.ProductTools() {
 		wrapped, err := recording.NewRecordingToolExecutor(tool.Definition.Name, tool.Executor, recorder, runID)
 		if err != nil {
