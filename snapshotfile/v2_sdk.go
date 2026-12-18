@@ -17,6 +17,14 @@ const SDKSchemaVersion = "2.0.0"
 // SDKSnapshot is a read-only source for independent Replay runs.
 type SDKSnapshot struct{ events []agentscope.ExecutionEvent }
 
+// RunID returns the validated source identity for offline inspection.
+func (s *SDKSnapshot) RunID() string {
+	if s == nil || len(s.events) == 0 {
+		return ""
+	}
+	return s.events[0].RunID
+}
+
 func (s *SDKSnapshot) Snapshot(ctx context.Context, id string) ([]agentscope.ExecutionEvent, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

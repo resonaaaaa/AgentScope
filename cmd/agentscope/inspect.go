@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/resonaaaaa/AgentScope/inspect"
+	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
 func runInspect(ctx context.Context, args []string, out io.Writer) error {
@@ -20,6 +21,12 @@ func runInspect(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if len(positionals) != 2 {
 		return badArgs("inspect requires run ID or snapshot PATH")
+	}
+	if positionals[0] == "sdk-run" || positionals[0] == "sdk-snapshot" {
+		if diagnostic.policy != "" || diagnostic.truncate != "" || diagnostic.max != snapshotfile.DefaultMaxTextBytes {
+			return badArgs("SDK summaries do not accept v1 diagnostic policies")
+		}
+		return inspectSDK(ctx, positionals, out, *asJSON)
 	}
 	options, err := diagnostic.options()
 	if err != nil {

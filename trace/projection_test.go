@@ -1,4 +1,4 @@
-package trace
+package trace_test
 
 import (
 	"bytes"
@@ -10,12 +10,14 @@ import (
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/inspect"
+	"github.com/resonaaaaa/AgentScope/recording"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	"github.com/resonaaaaa/AgentScope/trace"
 )
 
 func frozen(t *testing.T, name string) []as.ExecutionEvent {
 	t.Helper()
-	b, err := os.ReadFile("../../testdata/snapshots/v2-" + name + ".json")
+	b, err := os.ReadFile("../testdata/snapshots/v2-" + name + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +30,7 @@ func frozen(t *testing.T, name string) []as.ExecutionEvent {
 
 func TestLegacyEquivalence(t *testing.T) {
 	for _, path := range []string{"snapshots/snapshot-v1", "diff/diff-baseline", "diff/diff-candidate", "regression/replay-stock"} {
-		f, err := os.Open("../../testdata/" + path + ".json")
+		f, err := os.Open("../testdata/" + path + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,22 +39,13 @@ func TestLegacyEquivalence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		old, err := inspect.Build(loaded.Snapshot)
+		old, err := buildLegacy(loaded.Snapshot)
 		if err != nil {
 			t.Fatal(err)
 		}
-		tr, err := FromSnapshot(loaded.Snapshot)
+		got, err := inspect.Build(loaded.Snapshot)
 		if err != nil {
 			t.Fatal(err)
-		}
-		got := inspect.Trace{Run: *tr.Legacy, Steps: []inspect.Step{}}
-		for _, s := range tr.Steps {
-			v := inspect.Step{Kind: inspect.StepKind(s.Kind), CallID: s.CallID, StartedSequence: s.Start.Sequence, StartedAt: s.Start.At, ModelInput: s.Request, ModelOutput: s.Response, ToolName: s.Name, ToolInput: s.Arguments, ToolOutput: s.Output, Error: s.LegacyError}
-			if s.End != nil {
-				v.FinishedAt = &s.End.At
-				v.FinishedSequence = &s.End.Sequence
-			}
-			got.Steps = append(got.Steps, v)
 		}
 		a, _ := json.Marshal(old)
 		b, _ := json.Marshal(got)
@@ -65,7 +58,7 @@ func TestLegacyEquivalence(t *testing.T) {
 func TestSDKProjection(t *testing.T) {
 	for _, name := range []string{"sync", "interleaved", "failed", "partial"} {
 		ev := frozen(t, name)
-		tr, err := FromEvents(ev[0].RunID, ev)
+		tr, err := trace.FromEvents(ev[0].RunID, ev)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,8 +85,37 @@ func TestSDKProjection(t *testing.T) {
 			}
 		}
 		ev[1].EventID = ev[0].EventID
-		if _, err := FromEvents(ev[0].RunID, ev); !errors.Is(err, as.ErrReplayIntegrity) {
+		if _, err := trace.FromEvents(ev[0].RunID, ev); !errors.Is(err, as.ErrReplayIntegrity) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// Independent v1 oracle from the pre-R1 implementation.
+func buildLegacy(snapshot recording.Snapshot) (inspect.Trace, error) {
+	if err := snapshot.Validate(); err != nil {
+		return inspect.Trace{}, err
+	}
+	trace := inspect.Trace{Run: snapshot.Run.Clone(), Steps: make([]inspect.Step, 0)}
+	pending := make(map[string]int)
+	for _, event := range snapshot.Events {
+		switch event.Kind {
+		case recording.EventModelCallStarted, recording.EventToolCallStarted:
+			event := event.Clone()
+			kind := inspect.ModelStep
+			if event.Kind == recording.EventToolCallStarted {
+				kind = inspect.ToolStep
+			}
+			pending[event.CallID] = len(trace.Steps)
+			trace.Steps = append(trace.Steps, inspect.Step{Kind: kind, CallID: event.CallID, StartedSequence: event.Sequence, StartedAt: event.At,
+				ModelInput: event.ModelInput, ToolName: event.ToolName, ToolInput: event.ToolInput})
+		case recording.EventModelCallFinished, recording.EventToolCallFinished:
+			event := event.Clone()
+			step := &trace.Steps[pending[event.CallID]]
+			step.FinishedSequence, step.FinishedAt = &event.Sequence, &event.At
+			step.ModelOutput, step.ToolOutput, step.Error = event.ModelOutput, event.ToolOutput, event.Error
+			delete(pending, event.CallID)
+		}
+	}
+	return trace, nil
 }

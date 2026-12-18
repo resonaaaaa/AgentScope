@@ -7,6 +7,7 @@ import (
 
 	"github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/trace"
 )
 
 type StepKind string
@@ -66,29 +67,18 @@ func (s Step) Duration() *time.Duration { return duration(s.StartedAt, s.Finishe
 
 // Build groups events by CallID in start order, with payloads independent of the snapshot.
 func Build(snapshot recording.Snapshot) (Trace, error) {
-	if err := snapshot.Validate(); err != nil {
+	projection, err := trace.FromSnapshot(snapshot)
+	if err != nil {
 		return Trace{}, err
 	}
-	trace := Trace{Run: snapshot.Run.Clone(), Steps: make([]Step, 0)}
-	pending := make(map[string]int)
-	for _, event := range snapshot.Events {
-		switch event.Kind {
-		case recording.EventModelCallStarted, recording.EventToolCallStarted:
-			event := event.Clone()
-			kind := ModelStep
-			if event.Kind == recording.EventToolCallStarted {
-				kind = ToolStep
-			}
-			pending[event.CallID] = len(trace.Steps)
-			trace.Steps = append(trace.Steps, Step{Kind: kind, CallID: event.CallID, StartedSequence: event.Sequence, StartedAt: event.At,
-				ModelInput: event.ModelInput, ToolName: event.ToolName, ToolInput: event.ToolInput})
-		case recording.EventModelCallFinished, recording.EventToolCallFinished:
-			event := event.Clone()
-			step := &trace.Steps[pending[event.CallID]]
-			step.FinishedSequence, step.FinishedAt = &event.Sequence, &event.At
-			step.ModelOutput, step.ToolOutput, step.Error = event.ModelOutput, event.ToolOutput, event.Error
-			delete(pending, event.CallID)
+	result := Trace{Run: *projection.Legacy, Steps: make([]Step, 0, len(projection.Steps))}
+	for _, s := range projection.Steps {
+		v := Step{Kind: StepKind(s.Kind), CallID: s.CallID, StartedSequence: s.Start.Sequence, StartedAt: s.Start.At, ModelInput: s.Request, ModelOutput: s.Response, ToolName: s.Name, ToolInput: s.Arguments, ToolOutput: s.Output, Error: s.LegacyError}
+		if s.End != nil {
+			v.FinishedAt = &s.End.At
+			v.FinishedSequence = &s.End.Sequence
 		}
+		result.Steps = append(result.Steps, v)
 	}
-	return trace, nil
+	return result, nil
 }
