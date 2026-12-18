@@ -89,7 +89,7 @@ AgentScope/
 ├── cmd/demo/                   # CLI 示例入口（live / record / replay 三种模式）
 ├── cmd/eino-demo/              # 多轮流式 Graph 示例
 ├── integrations/eino/          # 独立模块、文档与示例
-├── test/eino-spike/            # Eino 契约实验归档
+├── experiments/eino-spike/            # Eino 契约实验归档
 ├── diff/                       # 轨迹对齐、字段比较及结构化报告
 ├── evaluate/                   # 确定性规则编译与评估
 ├── inspect/                    # 从 Snapshot 聚合 Trace 与 Step
@@ -410,7 +410,7 @@ AgentScope/
 ├── cmd/demo/                   # CLI entrypoint supporting live / record / replay modes
 ├── cmd/eino-demo/              # Multi-turn streaming Graph demo
 ├── integrations/eino/          # Standalone module, docs and examples
-├── test/eino-spike/            # Archived Eino experiments
+├── experiments/eino-spike/            # Archived Eino experiments
 ├── diff/                       # Trace alignment, field comparison, and reports
 ├── evaluate/                   # Deterministic rule compilation and evaluation
 ├── inspect/                    # Snapshot-to-Trace aggregation

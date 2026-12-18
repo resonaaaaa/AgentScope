@@ -1,6 +1,6 @@
 # Eino v0.9.24 预研归档
 
-这组实验直接调用 Eino，用于框架升级前后复核底层行为。实际接入请使用 [Eino 集成模块](../../integrations/eino/README.md)。实验有独立的 go.mod，不在根工作区内。进入 `test/eino-spike` 后运行以下命令。
+这组实验直接调用 Eino，用于框架升级前后复核底层行为。实际接入请使用 [Eino 集成模块](../../integrations/eino/README.md)。实验有独立的 go.mod，不在根工作区内。进入 `experiments/eino-spike` 后运行以下命令。
 
 ```sh
 GOWORK=off go test -v -count=1 ./...

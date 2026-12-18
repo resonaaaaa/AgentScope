@@ -161,7 +161,7 @@ go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./cmd/eino-de
 | [Eino 共用 Graph](../integrations/eino/acceptance_test.go) | 不同 Run 重用键与工具 ID，逆序回放，检查真实调用次数 |
 | [Research Agent](../integrations/eino/examples/research/graph_test.go) | 三种模式、快照与遗漏消费检查 |
 | [离线样本](../testdata/README.md) | 验证 v1 命令行报告、预期失败和路径解析 |
-| [预研归档](../test/eino-spike/README.md) | 升级框架时单独复核底层行为 |
+| [预研归档](../experiments/eino-spike/README.md) | 升级框架时单独复核底层行为 |
 
 在 `integrations/eino` 和 `cmd/eino-demo` 分别执行 `GOWORK=off go test -count=1 ./...` 和 `GOWORK=off go vet ./...`。Race 需要支持竞态检测的工具链。PowerShell 在单独终端中设置 `$env:GOWORK = "off"` 后执行相同的 Go 命令，省略命令前的环境变量赋值。
 
@@ -191,7 +191,7 @@ go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./cmd/eino-de
 1. **`unit` Job**
    - 运行环境：`ubuntu-latest`，使用 `go.mod` 指定的 Go 版本。
    - 关闭工作区分别测试根模块、Eino 集成和独立 Demo，构建集成模块并运行四个示例。编译 CLI 校验离线样本，从临时目录传入 Suite 绝对路径，检查两条 Case 的状态与退出码。
-   - 根模块、Eino 集成和独立 Demo 分别执行 Vet，再在临时工作区联合执行 Vet、普通测试和 Race 检测。预研模块 `test/eino-spike` 在工作区外单独执行 Vet 和 Race 检测。
+   - 根模块、Eino 集成和独立 Demo 分别执行 Vet，再在临时工作区联合执行 Vet、普通测试和 Race 检测。预研模块 `experiments/eino-spike` 在工作区外单独执行 Vet 和 Race 检测。
 2. **`mysql-integration` Job**
    - 服务容器：`mysql:8.0`（端口 `3306`，库 `agentscope_integration`，配健康检查）。
    - 环境变量：`AGENTSCOPE_MYSQL_TEST_DSN=agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration`。

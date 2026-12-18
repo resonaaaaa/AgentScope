@@ -1,4 +1,4 @@
-module github.com/resonaaaaa/AgentScope/test/eino-spike
+module github.com/resonaaaaa/AgentScope/experiments/eino-spike
 
 go 1.27.0
 

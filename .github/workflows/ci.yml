@@ -55,7 +55,7 @@ jobs:
           go vet ./...
           go test -count=1 ./...
       - name: Check the standalone Eino spike
-        working-directory: test/eino-spike
+        working-directory: experiments/eino-spike
         env:
           GOWORK: "off"
         run: |
