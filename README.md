@@ -18,7 +18,17 @@ AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试�
 - **Record**：在调用边界以 fail-closed 方式将运行元数据与有序交互事件持久化至 MySQL 8.0。
 - **Replay**：在断网或无真实凭证的离线环境中，按语义严格校验历史请求、返回历史响应或历史错误，并在越界触达真实入口时通过 Tripwire 立即阻断。
 
-`cmd/demo` 演示现有 Agent 如何接入录制与重放。`cmd/agentscope` 提供 `runs`、`inspect`、`export`、`diff`、`eval` 和 `test` 六个子命令。Go 测试可用 `agentscopetest` 驱动当前 Agent 执行严格重放或录制回归。 [核心接口](docs/design/core-types.md) · [M2.4 验收记录](docs/work%20record/工作记录%20M2.4.md)
+`cmd/demo` 演示现有 Agent 如何接入录制与重放。`cmd/agentscope` 提供 `runs`、`inspect`、`export`、`diff`、`eval` 和 `test` 六个子命令。Go 测试可用 `agentscopetest` 驱动当前 Agent 执行严格重放或录制回归。 [核心接口](docs/design/core-types.md) · [文档索引](docs/README.md) · [离线样本](testdata/README.md)
+
+### 无凭据体验 Eino Graph
+
+在仓库根目录运行以下命令。默认模型和工具在本地执行，无需 MySQL。录制与回放步骤见 [Eino 指南](integrations/eino/docs/record-replay.md)。
+
+```sh
+go run ./cmd/eino-demo -mode live
+```
+
+下文的商品 Demo 使用顺序录制和 v1 快照。Eino Demo 使用 SDK v2 快照，回放时请沿用对应的 Demo。
 
 ---
 
@@ -77,6 +87,9 @@ AgentScope/
 ├── agentscopetest/             # Go 测试中的严格重放、内存录制与断言
 ├── cmd/agentscope/             # 查询、检查、导出、对比、评估及回归套件 CLI
 ├── cmd/demo/                   # CLI 示例入口（live / record / replay 三种模式）
+├── cmd/eino-demo/              # 多轮流式 Graph 示例
+├── integrations/eino/          # 独立模块、文档与示例
+├── test/eino-spike/            # Eino 契约实验归档
 ├── diff/                       # 轨迹对齐、字段比较及结构化报告
 ├── evaluate/                   # 确定性规则编译与评估
 ├── inspect/                    # 从 Snapshot 聚合 Trace 与 Step
@@ -87,15 +100,17 @@ AgentScope/
 │   │   ├── core-types.md       # 已实现核心类型与各层实现参考
 │   │   ├── M1架构指导.md        # M1 架构指导
 │   │   ├── M1设计草案.md        # M1 实施设计
-│   │   └── M2设计草案.md        # M2 实施设计
+│   │   ├── M2设计草案.md        # M2 实施设计
+│   │   ├── M3架构指导.md        # SDK 架构指导
+│   │   └── M3设计草案.md        # SDK 与 Eino 集成
 │   └── milestones/
 │       └── 里程碑一-核心录制与离线重放.md
 ├── internal/
 │   ├── demoagent/              # 示例自定义 Agent Loop（顺序工具调用、步数与超时控制）
 │   ├── demotools/              # 示例本地只读工具（get_product_info、get_inventory）
 │   └── storage/mysql/          # MySQL Recorder、一致性 Snapshot、单次调用重试与 golang-migrate 封装
-├── migrations/                 # 内嵌版本化 SQL 迁移脚本（001_recording.up.sql / .down.sql）
-├── provider/deepseek/          # DeepSeek 非流式 Chat Completions HTTP 客户端与适配器
+├── migrations/                 # 录制、查询索引与 SDK 迁移（001–003）
+├── provider/deepseek/          # DeepSeek 同步与流式适配
 ├── recording/                  # Recorder 接口、InMemoryRecorder、RecordRun 与边界装饰器
 ├── regression/                 # Suite 配置、Case 执行及结果汇总
 ├── replay/                     # Session、JSON 语义 Matcher、ReplayModel/Tool、ReplayRun、Tripwire
@@ -117,7 +132,7 @@ AgentScope/
 ### 前置依赖
 
 - **Go**：1.27+（参见 [go.mod](go.mod)）
-- **MySQL 8.0**：仅 `record`、`replay` 模式与 MySQL 集成测试需要（`live` 模式不需要）
+- **MySQL 8.0**：商品 Demo 的 `record`、`replay` 模式与 MySQL 集成测试需要（`live` 模式不需要）
 
 ### 环境变量
 
@@ -154,11 +169,9 @@ docker run --rm -d --name agentscope-mysql-test \
 
 `cmd/demo` 提供商品信息助手示例，内置两个本地只读工具：`get_product_info`（查询商品名称、价格、币种）与 `get_inventory`（查询库存数量），示例商品为 `P1001` 与 `P1002`。
 
-```bash
-# 查看参数说明
-go run ./cmd/demo -h
+`-mode` 可选 `live`、`record`（默认）或 `replay`。回放时用 `-run-id` 指定历史记录，问题文本放在选项之后。以下命令使用默认问题并写入 MySQL。
 
-# 使用默认模式（record）和默认问题运行
+```bash
 go run ./cmd/demo
 ```
 
@@ -172,8 +185,8 @@ go run ./cmd/demo
 ### 单元测试与静态检查
 
 ```bash
-go vet ./...
-go test -count=1 ./...
+go vet ./... ./integrations/eino/... ./cmd/eino-demo/...
+go test -count=1 ./... ./integrations/eino/... ./cmd/eino-demo/...
 ```
 
 > 未设置 `AGENTSCOPE_MYSQL_TEST_DSN` 和 `AGENTSCOPE_LIVE_E2E=1` 时，依赖真实 MySQL 或真实 DeepSeek API 的测试会自动 `SKIP`。
@@ -279,18 +292,18 @@ go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testda
 
 数据库入口为 `agentscope eval run RUN_ID --rules rules.json`，使用 `AGENTSCOPE_MYSQL_DSN`。规则文件的版本为 `1.0.0`，支持 Run 结果、工具调用和用量预算共 12 种规则。参数见[第 9.8 节](docs/design/M2设计草案.md)和[配置样本](testdata/eval-rules-fail.json)。Diagnostic Export 可能已脱敏或截断，只能用于检查。
 
-在 CI 中直接调用 `go build ./cmd/agentscope` 生成的程序，以保留原始退出码。`0` 表示全部通过，`1` 表示已有完整报告且至少一条规则未通过，`2` 表示参数或配置有误，`3` 表示读取、执行或报告写入失败。
+在 CI 中直接调用 `go build -o agentscope-cli.exe ./cmd/agentscope` 生成的程序，以保留原始退出码。`0` 表示全部通过，`1` 表示已有完整报告且至少一条规则未通过，`2` 表示参数或配置有误，`3` 表示读取、执行或报告写入失败。
 
 ---
 
 ## 12. 执行回归测试集
 
 ```bash
-go build ./cmd/agentscope
-./agentscope test --suite testdata/m24/suite.json --json
+go build -o agentscope-cli.exe ./cmd/agentscope
+./agentscope-cli.exe test --suite testdata/m24/suite.json --json
 ```
 
-Windows PowerShell 使用 `.\agentscope.exe`。样本包含两个 Case，基线通过，候选在 Sequence 4 的实际工具入参检查失败，退出码为 `1`。将配置复制到同一目录并只保留 `complete-baseline`，可以验证退出码 `0`。 [Suite 样本](testdata/m24/suite.json)
+Windows PowerShell 使用 `.\agentscope-cli.exe`。样本包含两个 Case，基线通过，候选在 Sequence 4 的实际工具入参检查失败，退出码为 `1`。将配置复制到同一目录并只保留 `complete-baseline`，可以验证退出码 `0`。 [Suite 样本](testdata/m24/suite.json)
 
 Suite 使用独立的 `schema_version: "1.0.0"`。每个 Case 通过 `rule_set` 引用 `rule_sets` 中的一份版本化 Eval 配置。`candidate` 与可选的 `baseline` 各自选择数据库 Run 或 Replay Snapshot。快照相对路径以 Suite 文件所在目录为准。CLI 按顺序检查所有 Case。候选已经生成评估结果时，即使基线读取或比较失败，报告也会保留该结果。可选 Diff 的差异用于定位原因，规则决定业务结论。
 
@@ -326,7 +339,17 @@ Instead of forcing you to rewrite your Agent onto a proprietary loop, AgentScope
 - **Record**: Captures run metadata and ordered boundary events into MySQL 8.0 with fail-closed durability.
 - **Replay**: Reproduces a recorded execution strictly offline—without network access or API keys—by semantically matching every model/tool request, restoring historical responses or errors, and blocking unintended real calls with Tripwires.
 
-`cmd/demo` shows how to record and replay an Agent. `cmd/agentscope` provides `runs`, `inspect`, `export`, `diff`, `eval`, and `test`. In Go tests, `agentscopetest` runs the current Agent against a recording or captures a fresh run for evaluation. [Core types](docs/design/core-types.md) · [M2.4 verification log](docs/work%20record/工作记录%20M2.4.md)
+`cmd/demo` shows how to record and replay an Agent. `cmd/agentscope` provides `runs`, `inspect`, `export`, `diff`, `eval`, and `test`. In Go tests, `agentscopetest` runs the current Agent against a recording or captures a fresh run for evaluation. [Core types](docs/design/core-types.md) · [Documentation](docs/README.md) · [Offline fixtures](testdata/README.md)
+
+### Try an Eino Graph without credentials
+
+Run this command from the repository root. The default model and tools run locally without MySQL. See the [Eino guide](integrations/eino/docs/record-replay.md) for recording and replay.
+
+```sh
+go run ./cmd/eino-demo -mode live
+```
+
+The product demo below uses sequential recording and v1 snapshots. The Eino demo uses SDK v2 snapshots. Replay each recording with the corresponding demo.
 
 ---
 
@@ -385,6 +408,9 @@ AgentScope/
 ├── agentscopetest/             # Strict replay, in-memory recording, and Go test assertions
 ├── cmd/agentscope/             # Query, inspect, export, diff, eval, and suite commands
 ├── cmd/demo/                   # CLI entrypoint supporting live / record / replay modes
+├── cmd/eino-demo/              # Multi-turn streaming Graph demo
+├── integrations/eino/          # Standalone module, docs and examples
+├── test/eino-spike/            # Archived Eino experiments
 ├── diff/                       # Trace alignment, field comparison, and reports
 ├── evaluate/                   # Deterministic rule compilation and evaluation
 ├── inspect/                    # Snapshot-to-Trace aggregation
@@ -395,15 +421,17 @@ AgentScope/
 │   │   ├── core-types.md       # Implemented core types & layer reference
 │   │   ├── M1架构指导.md        # M1 architecture guide
 │   │   ├── M1设计草案.md        # M1 implementation design
-│   │   └── M2设计草案.md        # M2 implementation design
+│   │   ├── M2设计草案.md        # M2 implementation design
+│   │   ├── M3架构指导.md        # SDK architecture
+│   │   └── M3设计草案.md        # SDK and Eino integration
 │   └── milestones/
 │       └── 里程碑一-核心录制与离线重放.md
 ├── internal/
 │   ├── demoagent/              # Sample custom Agent loop (sequential tool calls, loop & timeout limits)
 │   ├── demotools/              # Sample read-only local tools (get_product_info, get_inventory)
 │   └── storage/mysql/          # MySQL Recorder, Snapshot validation, retry confirmation & golang-migrate
-├── migrations/                 # Embedded versioned SQL migrations (001_recording.up.sql / .down.sql)
-├── provider/deepseek/          # Non-streaming DeepSeek Chat Completions HTTPS client & adapter
+├── migrations/                 # Recording, query index and SDK migrations (001–003)
+├── provider/deepseek/          # Synchronous and streaming DeepSeek adapter
 ├── recording/                  # Recorder interface, InMemoryRecorder, RecordRun & decorators
 ├── regression/                 # Suite configuration, case execution, and summaries
 ├── replay/                     # Session, semantic JSON Matcher, ReplayModel/Tool, ReplayRun, Tripwire
@@ -425,7 +453,7 @@ AgentScope/
 ### Prerequisites
 
 - **Go**: 1.27+ (see [go.mod](go.mod))
-- **MySQL 8.0**: Required for `record` / `replay` modes and MySQL integration tests (not needed for `live` mode)
+- **MySQL 8.0**: Required for the product demo’s `record` / `replay` modes and MySQL integration tests (not needed for `live` mode)
 
 ### Environment Variables
 
@@ -462,11 +490,9 @@ docker run --rm -d --name agentscope-mysql-test \
 
 `cmd/demo` runs a product assistant backed by two local read-only tools (`get_product_info` and `get_inventory`) with sample catalog items `P1001` and `P1002`.
 
-```bash
-# Show flags
-go run ./cmd/demo -h
+Set `-mode` to `live`, `record` (the default), or `replay`. For replay, specify the recorded ID with `-run-id`. Place the optional prompt after the flags. The following command records the default prompt in MySQL.
 
-# Run with default mode (record) and default prompt
+```bash
 go run ./cmd/demo
 ```
 
@@ -480,8 +506,8 @@ go run ./cmd/demo
 ### Unit Tests & Static Checks
 
 ```bash
-go vet ./...
-go test -count=1 ./...
+go vet ./... ./integrations/eino/... ./cmd/eino-demo/...
+go test -count=1 ./... ./integrations/eino/... ./cmd/eino-demo/...
 ```
 
 > Tests requiring `AGENTSCOPE_MYSQL_TEST_DSN` or `AGENTSCOPE_LIVE_E2E=1` automatically `SKIP` when those environment variables are unset.
@@ -557,10 +583,10 @@ Set `AGENTSCOPE_MYSQL_DSN` to the recording database for commands that read MySQ
 
 ```bash
 go run ./cmd/agentscope runs --agent-type demo-agent --status succeeded --limit 20 --json
-go run ./cmd/agentscope runs --agent-type demo-agent --status succeeded --limit 20 --cursor <next_cursor>
-go run ./cmd/agentscope inspect run <run-id> --json
-go run ./cmd/agentscope export run <run-id> --format replay
-go run ./cmd/agentscope export run <run-id> --format diagnostic --max-text-bytes 1024
+go run ./cmd/agentscope runs --agent-type demo-agent --status succeeded --limit 20 --cursor NEXT_CURSOR
+go run ./cmd/agentscope inspect run RUN_ID --json
+go run ./cmd/agentscope export run RUN_ID --format replay
+go run ./cmd/agentscope export run RUN_ID --format diagnostic --max-text-bytes 1024
 go run ./cmd/agentscope inspect snapshot testdata/snapshot-v1.json
 ```
 
@@ -602,11 +628,11 @@ Use original Replay Snapshots for file evaluation. Diagnostic Exports are reject
 ## 12. Run a Regression Suite
 
 ```bash
-go build ./cmd/agentscope
-./agentscope test --suite testdata/m24/suite.json --json
+go build -o agentscope-cli.exe ./cmd/agentscope
+./agentscope-cli.exe test --suite testdata/m24/suite.json --json
 ```
 
-On Windows PowerShell, use `.\agentscope.exe`. The sample passes its baseline case and fails the candidate's tool argument rule at Sequence 4, so the command exits with `1`. Copy the configuration into the same directory and keep only `complete-baseline` to verify exit code `0`. [Sample suite](testdata/m24/suite.json)
+On Windows PowerShell, use `.\agentscope-cli.exe`. The sample passes its baseline case and fails the candidate's tool argument rule at Sequence 4, so the command exits with `1`. Copy the configuration into the same directory and keep only `complete-baseline` to verify exit code `0`. [Sample suite](testdata/m24/suite.json)
 
 The suite has its own `schema_version: "1.0.0"`. Each case uses `rule_set` to reference a versioned Eval configuration in `rule_sets`. The required `candidate` and optional `baseline` can each be a stored Run or an original Replay Snapshot. Resolve relative snapshot paths from the suite file's directory. The CLI runs cases in declaration order and retains the candidate evaluation if a later baseline read or comparison fails. The optional Diff gives diagnostic context, and rules determine whether the candidate passes.
 

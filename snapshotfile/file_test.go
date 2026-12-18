@@ -116,6 +116,11 @@ func TestLoaderFileSizeLimit(t *testing.T) {
 		if padding.Len() != 1 {
 			t.Fatalf("remaining bytes = %d, want 1", padding.Len())
 		}
+		padding.Reset(spaces)
+		src = io.MultiReader(bytes.NewReader(valid.Bytes()), padding)
+		if sdk, err := LoadSDKSnapshot(t.Context(), src); !errors.Is(err, ErrFileTooLarge) || sdk != nil || padding.Len() != 1 {
+			t.Fatalf("SDK must enforce the read limit before version checks: remaining=%d, err=%v", padding.Len(), err)
+		}
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,12 +71,35 @@ func TestMySQLRecorder(t *testing.T) {
 		WHERE table_schema=DATABASE() AND table_name='runs' AND index_name='idx_runs_started_at_id'`).Scan(&indexes); err != nil || indexes != 0 {
 		t.Fatalf("query index still exists after down migration: %d, %v", indexes, err)
 	}
-	if err := MigrateUp(ctx, dsn); err != nil {
-		t.Fatalf("re-apply MigrateUp after down failed: %v", err)
-	}
 	r, err := NewRecorder(db)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Seed the original schema before adding query indexes or SDK tables.
+	const legacyID = "before-sdk"
+	if err := r.StartRun(ctx, recording.Run{ID: legacyID, AgentType: "demo", AgentVersion: "v1", Input: "查询", Config: json.RawMessage(`{"model":"stub"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.FinishRun(ctx, legacyID, &agentscope.Message{Role: agentscope.RoleAssistant, Content: "完成"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.Snapshot(ctx, legacyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{1, 2} {
+		if version == 2 {
+			if err := MigrateDown(ctx, dsn, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := MigrateUp(ctx, dsn); err != nil {
+			t.Fatalf("upgrade from %03d: %v", version, err)
+		}
+		after, err := r.Snapshot(ctx, legacyID)
+		if err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatalf("legacy snapshot changed after upgrade from %03d: %v, got %+v, want %+v", version, err, after, before)
+		}
 	}
 	t.Run("SDK event and outcome", func(t *testing.T) {
 		store := r.SDK()

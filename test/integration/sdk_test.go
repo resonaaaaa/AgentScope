@@ -229,6 +229,46 @@ func TestSDKInterleaved(t *testing.T) {
 	}
 }
 
+func TestSDKInterruptedStreamExport(t *testing.T) {
+	ctx := t.Context()
+	store := new(recording.InMemoryRecorder).SDK()
+	s, r := sdkRun(t, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "")
+	disconnected := errors.New("provider disconnected")
+	stream, _, err := r.StreamModelCall(ctx, as.ModelRequest{}, as.StreamingModelFunc(func(context.Context, as.ModelRequest) (as.ModelStream, error) {
+		return &sdkStream{chunks: []as.Chunk{
+			{Delta: as.ChunkDelta{Content: "text-", ToolCalls: []as.ToolCallDelta{{Index: 0, ID: "x", Name: "f", ArgumentsDelta: `{"q":"tool-`}}}},
+			{Delta: as.ChunkDelta{ToolCalls: []as.ToolCallDelta{{Index: 1, ID: "y", Name: "g", ArgumentsDelta: "{}"}}}},
+			{Delta: as.ChunkDelta{Content: "value", ToolCalls: []as.ToolCallDelta{{Index: 0, ArgumentsDelta: `value"}`}}}},
+		}, failure: disconnected}, nil
+	}), as.ModelCallOptions{InvocationKey: "interrupted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := stream.Recv(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := stream.Recv(); !errors.Is(err, disconnected) {
+		t.Fatalf("expected interrupted stream, got %v", err)
+	}
+	finishSDK(t, s, r)
+	events, err := store.Snapshot(ctx, r.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshotfile.WriteSDKSnapshot(io.Discard, events); err != nil {
+		t.Fatal(err)
+	}
+	for _, credential := range []string{"text-value", "tool-value"} {
+		var buf bytes.Buffer
+		err := snapshotfile.WriteSDKSnapshot(&buf, events, credential)
+		if !errors.Is(err, snapshotfile.ErrCredentials) || buf.Len() != 0 {
+			t.Fatalf("split credential: err=%v, wrote %d bytes", err, buf.Len())
+		}
+	}
+}
+
 func TestSDKStreamFailureReplay(t *testing.T) {
 	ctx := t.Context()
 	for _, tc := range []struct {

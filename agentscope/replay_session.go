@@ -8,14 +8,6 @@ import (
 	"strings"
 )
 
-const (
-	EventModelCallStarted  = "model_call_started"
-	EventModelStreamChunk  = "model_stream_chunk"
-	EventModelCallFinished = "model_call_finished"
-	EventToolCallStarted   = "tool_call_started"
-	EventToolCallFinished  = "tool_call_finished"
-)
-
 type identity struct {
 	Kind              string
 	Origin            ToolCallOrigin

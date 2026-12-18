@@ -1,48 +1,9 @@
 package agentscope
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 )
-
-type Mode string
-
-const (
-	ModeLive   Mode = "live"
-	ModeRecord Mode = "record"
-	ModeReplay Mode = "replay"
-)
-
-type ScopeConfig struct {
-	Mode           Mode
-	Recorder       Recorder
-	SnapshotReader SnapshotReader
-	ToolRegistry   *ToolRegistry
-}
-
-type RunOptions struct {
-	ReplaySourceRunID string
-	Metadata          map[string]json.RawMessage
-}
-
-type RunStatus string
-
-const (
-	RunStatusSucceeded RunStatus = "succeeded"
-	RunStatusFailed    RunStatus = "failed"
-	RunStatusCancelled RunStatus = "cancelled"
-)
-
-type RunOutcome struct {
-	Status RunStatus
-	Error  *RunError
-}
-
-type RunError struct {
-	Code    string
-	Message string
-}
 
 var (
 	ErrInvalidConfig      = errors.New("invalid config")

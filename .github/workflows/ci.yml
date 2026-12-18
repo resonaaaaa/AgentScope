@@ -11,27 +11,63 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Test core independently
-        run: GOWORK=off go test -count=1 ./...
+        env:
+          GOWORK: "off"
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Check documented offline fixtures
+        shell: bash
+        env:
+          GOWORK: "off"
+        run: |
+          cli="$RUNNER_TEMP/agentscope-cli"
+          go build -o "$cli" ./cmd/agentscope
+          "$cli" inspect snapshot testdata/snapshot-v1.json
+          "$cli" diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
+          "$cli" eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json
+          status=0
+          "$cli" eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-fail.json --json > "$RUNNER_TEMP/eval.json" || status=$?
+          test "$status" -eq 1
+          grep -q 'insufficient_evidence' "$RUNNER_TEMP/eval.json"
+          cd "$RUNNER_TEMP"
+          status=0
+          "$cli" test --suite "$GITHUB_WORKSPACE/testdata/m24/suite.json" --json > suite.json || status=$?
+          test "$status" -eq 1
+          jq -e '[.cases[] | [.id, .status]] == [["complete-baseline","passed"],["candidate-lookup","failed"]]' suite.json
       - name: Build and test Eino independently
         working-directory: integrations/eino
         env:
           GOWORK: "off"
         run: |
           go build ./...
+          go vet ./...
           go test -count=1 ./...
           for example in basic streaming tools record-replay; do
             go run ./examples/"$example"
           done
       - name: Test demo independently
         working-directory: cmd/eino-demo
-        run: GOWORK=off go test -count=1 ./...
+        env:
+          GOWORK: "off"
+        run: |
+          go build -o "$RUNNER_TEMP/eino-demo" .
+          go vet ./...
+          go test -count=1 ./...
+      - name: Check the standalone Eino spike
+        working-directory: test/eino-spike
+        env:
+          GOWORK: "off"
+        run: |
+          go vet ./...
+          go test -race -count=1 -timeout 240s ./...
       - name: Verify module interoperability
         run: |
           export GOWORK="$RUNNER_TEMP/go.work"
           (cd "$RUNNER_TEMP" && GOWORK=off go work init "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/integrations/eino" "$GITHUB_WORKSPACE/cmd/eino-demo")
           go vet ./... ./integrations/eino/... ./cmd/eino-demo/...
           go test -count=1 ./... ./integrations/eino/... ./cmd/eino-demo/...
-          go test -race -count=1 -timeout 120s ./integrations/eino/... ./cmd/eino-demo/...
+          go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./cmd/eino-demo/...
 
   mysql-integration:
     runs-on: ubuntu-latest
@@ -68,4 +104,5 @@ jobs:
           grep -q '^--- PASS: TestMySQLListRuns ' replay-test.log
           go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$' | tee cli-test.log
           grep -q '^--- PASS: TestMySQLCLI ' cli-test.log
-          (cd cmd/eino-demo && GOWORK=off go test -v -count=1 -run '^TestMySQLDemo$' ./...)
+          (cd cmd/eino-demo && GOWORK=off go test -v -count=1 -run '^TestMySQLDemo$' ./...) | tee demo-test.log
+          grep -q '^--- PASS: TestMySQLDemo ' demo-test.log

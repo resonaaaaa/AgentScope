@@ -1,10 +1,10 @@
 package agentscope
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -19,74 +19,75 @@ type ToolDefinition struct {
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
-// LegacyToolExecutor executes a tool call.
-type LegacyToolExecutor interface {
-	Execute(
-		ctx context.Context,
-		arguments json.RawMessage,
-	) (json.RawMessage, error)
+type ToolInvocationKey string
+type ToolCallOrigin string
+
+const (
+	ToolCallOriginModel  ToolCallOrigin = "model"
+	ToolCallOriginDirect ToolCallOrigin = "direct"
+)
+
+type ToolCallRequest struct {
+	Name      string
+	Arguments json.RawMessage
 }
 
-// RegisteredTool pairs a model-visible definition with its executor.
-type RegisteredTool struct {
-	Definition ToolDefinition
-	Executor   LegacyToolExecutor
+type ToolResult struct {
+	Output json.RawMessage `json:",omitempty"`
+	Error  *ToolError
 }
 
-// LegacyToolRegistry stores tools by name.
-type LegacyToolRegistry struct {
-	tools map[string]RegisteredTool
+type ToolError struct{ Code, Message string }
+
+type ToolExecutionResult struct {
+	CallID string
+	Result ToolResult
 }
 
-// Register adds a tool after validating its name, schema JSON, and executor.
-func (tr *LegacyToolRegistry) Register(tool RegisteredTool) error {
-	name := tool.Definition.Name
-	if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
-		return errors.New("invalid tool name")
+type ToolExecutor interface {
+	Execute(context.Context, ToolCallRequest) (ToolResult, error)
+}
+
+type ToolExecutorFunc func(context.Context, ToolCallRequest) (ToolResult, error)
+
+func (f ToolExecutorFunc) Execute(ctx context.Context, c ToolCallRequest) (ToolResult, error) {
+	return f(ctx, c)
+}
+
+func objectJSON(raw []byte) bool {
+	b := bytes.TrimSpace(raw)
+	return len(b) > 0 && b[0] == '{' && json.Valid(b)
+}
+
+// ValidateToolArguments checks the JSON object contract used by tool calls.
+func ValidateToolArguments(raw json.RawMessage) error {
+	if !objectJSON(raw) {
+		return ErrInvalidToolCall
 	}
-	if _, exists := tr.tools[name]; exists {
-		return fmt.Errorf("tool %q is already registered", name)
-	}
-	if !json.Valid(tool.Definition.Parameters) {
-		return fmt.Errorf("tool %q has invalid parameters JSON", name)
-	}
-	if tool.Executor == nil {
-		return fmt.Errorf("tool %q has no executor", name)
-	}
-	if tr.tools == nil {
-		tr.tools = make(map[string]RegisteredTool)
-	}
-	tool.Definition.Parameters = slices.Clone(tool.Definition.Parameters)
-	tr.tools[name] = tool
 	return nil
 }
 
-// Definitions retains name ordering for legacy agents.
-func (tr *LegacyToolRegistry) Definitions() []ToolDefinition {
-	names := make([]string, 0, len(tr.tools))
-	for name := range tr.tools {
-		names = append(names, name)
+func normalizeTool(v ToolResult, err error) (ToolResult, error) {
+	if err != nil {
+		return ToolResult{}, err
 	}
-	slices.Sort(names)
-
-	definitions := make([]ToolDefinition, 0, len(names))
-	for _, name := range names {
-		definition := tr.tools[name].Definition
-		definition.Parameters = slices.Clone(definition.Parameters)
-		definitions = append(definitions, definition)
+	if v.Error != nil {
+		if len(v.Output) != 0 || strings.TrimSpace(v.Error.Code) == "" || strings.TrimSpace(v.Error.Message) == "" {
+			return ToolResult{}, ErrInvalidToolResult
+		}
+	} else if len(v.Output) == 0 {
+		v.Output = json.RawMessage("null")
+	} else if !json.Valid(v.Output) {
+		return ToolResult{}, ErrInvalidToolResult
 	}
-	return definitions
+	return copyToolResult(v), nil
 }
 
-// Execute runs the tool registered under name.
-func (tr *LegacyToolRegistry) Execute(ctx context.Context, name string, arguments json.RawMessage) (json.RawMessage, error) {
-	if !json.Valid(arguments) {
-		return nil, fmt.Errorf("invalid arguments JSON: %q", arguments)
+func copyToolResult(v ToolResult) ToolResult {
+	v.Output = slices.Clone(v.Output)
+	if v.Error != nil {
+		toolError := *v.Error
+		v.Error = &toolError
 	}
-
-	tool, ok := tr.tools[name]
-	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrToolNotFound, name)
-	}
-	return tool.Executor.Execute(ctx, arguments)
+	return v
 }
