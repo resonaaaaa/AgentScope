@@ -35,6 +35,9 @@ type Run struct {
 
 func (r *Run) ID() string { return r.id }
 
+// Mode returns the execution mode fixed when the Run was created.
+func (r *Run) Mode() Mode { return r.mode }
+
 func (o RunOutcome) valid() bool {
 	if o.Error != nil && (strings.TrimSpace(o.Error.Code) == "" || strings.TrimSpace(o.Error.Message) == "") {
 		return false

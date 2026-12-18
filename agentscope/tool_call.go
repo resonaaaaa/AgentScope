@@ -53,6 +53,14 @@ func objectJSON(raw []byte) bool {
 	b := bytes.TrimSpace(raw)
 	return len(b) > 0 && b[0] == '{' && json.Valid(b)
 }
+
+// ValidateToolArguments checks the JSON object contract used by tool calls.
+func ValidateToolArguments(raw json.RawMessage) error {
+	if !objectJSON(raw) {
+		return ErrInvalidToolCall
+	}
+	return nil
+}
 func (tr *ToolRegistry) Register(d ToolDefinition, e ToolExecutor) error {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
