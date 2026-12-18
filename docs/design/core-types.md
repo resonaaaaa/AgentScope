@@ -468,7 +468,7 @@ flowchart TD
 
 本层的单工具约束来自 `demoagent` 的循环。M3.2 的 Agent 可以自行并发执行一条响应中的多项声明。每个 goroutine 传入同一份 `ModelCallRef` 和各自的 `ToolCall`，等待全部执行结束后，再用各声明的 ID 对应工具消息。`ToolExecutionResult.CallID` 用于查找执行事件，回填消息时仍使用模型给出的 `ToolCall.ID`。
 
-`Agent.Run` 控制一轮模型生成怎样衔接到下一轮。它维护消息历史，在模型要求使用工具时调用 Registry，并把工具结果加入后续请求。让 `cmd/demo` 在构造 `Agent` 时提供 Model 和工具执行器，三种运行模式就可以沿用同一套请求生成规则。模型调用在哪一层被执行、录制或重放，由注入的实现决定。 [Agent 实现](../../internal/demoagent/agent.go) · [模式装配](../../cmd/demo/main.go)
+`Agent.Run` 控制一轮模型生成怎样衔接到下一轮。它维护消息历史，在模型要求使用工具时调用 Registry，并把工具结果加入后续请求。让 `examples/demo` 在构造 `Agent` 时提供 Model 和工具执行器，三种运行模式就可以沿用同一套请求生成规则。模型调用在哪一层被执行、录制或重放，由注入的实现决定。 [Agent 实现](../../internal/demoagent/agent.go) · [模式装配](../../examples/demo/main.go)
 
 ### Agent 与 AgentConfig
 
@@ -678,7 +678,7 @@ type ExecutionEvent struct {
 
 录制分为 Run 和单次调用两个作用域。`RecordRun` 在语义上包住整个 `Agent.Run`，负责记下运行何时开始、以何种输出或错误结束。模型请求和工具参数在实际调用处才齐备，分别交给 `RecordingModel` 与 `RecordingToolExecutor`。两种装饰器实现原有的 Model、LegacyToolExecutor 接口，因此组装时替换依赖即可启用录制，Agent 的调度逻辑仍留在第二层。
 
-Demo 的 Recorder 可以是在进程内存中保存事件的 `InMemoryRecorder`，也可以是第五层的 MySQL 实现。两种实现都要满足调用前确认 Started 的顺序。进程退出后仍需取用记录时，`cmd/demo` 的录制模式使用 MySQL。相同的事件结构随后可由 Replay 适配器读取，重放调用由历史记录提供结果。
+Demo 的 Recorder 可以是在进程内存中保存事件的 `InMemoryRecorder`，也可以是第五层的 MySQL 实现。两种实现都要满足调用前确认 Started 的顺序。进程退出后仍需取用记录时，`examples/demo` 的录制模式使用 MySQL。相同的事件结构随后可由 Replay 适配器读取，重放调用由历史记录提供结果。
 
 ## 调用事件与完整交互
 
@@ -715,7 +715,7 @@ type Run struct {
 
 如果只有录制错误导致循环退出，最终化会把 Run 标记为失败，并把原因放进 `RecordingError`，`Error` 仍为空。若底层调用和录制都失败，`Error` 保留独立的执行原因，两类错误可以同时写入。Run 最终化本身未能提交时，调用方收到录制错误，数据库可能仍保留此前状态。 [状态与结果最终化](../../recording/run.go)
 
-`Config` 由组装层按 Agent 的配置契约生成，Recorder 负责保存这份 JSON。示例入口的 `buildDemoAgentConfig` 同时构造运行时的 `AgentConfig` 和可序列化的 `demoAgentSnapshot`，所以重放时可以从相同字段判断这次组装是否符合历史运行。下面的示例采用当前 JSON 字段名，模型名和系统提示随配置而变。API Key、HTTP Client 和数据库连接由组装层管理。 [示例配置构造](../../cmd/demo/main.go)
+`Config` 由组装层按 Agent 的配置契约生成，Recorder 负责保存这份 JSON。示例入口的 `buildDemoAgentConfig` 同时构造运行时的 `AgentConfig` 和可序列化的 `demoAgentSnapshot`，所以重放时可以从相同字段判断这次组装是否符合历史运行。下面的示例采用当前 JSON 字段名，模型名和系统提示随配置而变。API Key、HTTP Client 和数据库连接由组装层管理。 [示例配置构造](../../examples/demo/main.go)
 
 ```json
 {
@@ -906,7 +906,7 @@ MySQL 的重复键错误本身只说明某项约束已经命中。`verifyEvent` 
 
 ### 运行与验证
 
-`cmd/demo -mode=record` 从环境变量或项目根目录的 `.env` 读取 `AGENTSCOPE_MYSQL_DSN`，连接 MySQL 8.0 后通过 `MigrateUp` 应用内嵌迁移。`golang-migrate` 使用 `schema_migrations` 管理版本，对应回滚入口为 `MigrateDown`。Run 成功建档后输出的 ID 可传给 `go run ./cmd/demo -mode=replay -run-id=<RunID>`，重放时按只读路径取回历史。
+`examples/demo -mode=record` 从环境变量或项目根目录的 `.env` 读取 `AGENTSCOPE_MYSQL_DSN`，连接 MySQL 8.0 后通过 `MigrateUp` 应用内嵌迁移。`golang-migrate` 使用 `schema_migrations` 管理版本，对应回滚入口为 `MigrateDown`。Run 成功建档后输出的 ID 可传给 `go run ./examples/demo -mode=replay -run-id=<RunID>`，重放时按只读路径取回历史。
 
 `go test -count=1 ./internal/storage/mysql` 包含迁移、持久化读取、冲突和最终化边界的测试。其中真实 MySQL 用例由 `AGENTSCOPE_MYSQL_TEST_DSN` 启用，并要求专用的空测试库。 [迁移入口](../../internal/storage/mysql/migrate.go) · [存储测试](../../internal/storage/mysql/recorder_test.go)
 
@@ -1427,13 +1427,13 @@ replay/file.go — SnapshotLoader、OpenFileSession；只接受 Replay Snapshot
 ```
 
 
-# 第七层：示例入口与工具（`cmd/demo/` & `internal/demotools/`）
+# 第七层：示例入口与工具（`examples/demo/` & `internal/demotools/`）
 
 三种模式共享 Agent 配置和商品工具定义。装配阶段决定模型与工具的调用结果来自真实执行还是历史记录。
 
 ```mermaid
 flowchart TD
-    A["cmd/demo 解析参数"] --> B{"运行模式"}
+    A["examples/demo 解析参数"] --> B{"运行模式"}
     B -->|live| C["DeepSeek 与商品工具"]
     B -->|record 默认| D["连接 MySQL 并执行迁移"]
     D --> E["RecordRun 与录制装饰器"]
@@ -1445,9 +1445,9 @@ flowchart TD
     H --> I["按模式输出回答、Run ID 或诊断"]
 ```
 
-`cmd/demo` 仍为 `demoagent` 装配旧版模型和工具装饰器。要查看 M3.2 的接入示例，可从 [TestSDKAgent](../../test/integration/sdk_test.go) 跟踪 Live、Record 和 Replay。测试在同一声明上发起八次并发执行，检查只有一次成功，并单独验证改写参数空白会触发 `ErrToolCallMismatch`。同文件的 `TestSDKInterleaved` 与 `TestSDKStreamFailureReplay` 分别覆盖交错事件和流式失败重放。
+`examples/demo` 仍为 `demoagent` 装配旧版模型和工具装饰器。要查看 M3.2 的接入示例，可从 [TestSDKAgent](../../test/integration/sdk_test.go) 跟踪 Live、Record 和 Replay。测试在同一声明上发起八次并发执行，检查只有一次成功，并单独验证改写参数空白会触发 `ErrToolCallMismatch`。同文件的 `TestSDKInterleaved` 与 `TestSDKStreamFailureReplay` 分别覆盖交错事件和流式失败重放。
 
-`cmd/demo` 提供可实际运行的装配示例。默认录制模式把模型名、系统提示和执行参数编码成 `demoAgentSnapshot`，作为 Run 配置写入数据库。之后用同一配置路径构造 Replay Agent，先比较历史配置，再匹配模型与工具调用。实际与历史之间的差别可以在进入 Agent 循环前或首次异常调用处被发现。 [示例入口](../../cmd/demo/main.go) · [重放协调](../../replay/runner.go)
+`examples/demo` 提供可实际运行的装配示例。默认录制模式把模型名、系统提示和执行参数编码成 `demoAgentSnapshot`，作为 Run 配置写入数据库。之后用同一配置路径构造 Replay Agent，先比较历史配置，再匹配模型与工具调用。实际与历史之间的差别可以在进入 Agent 循环前或首次异常调用处被发现。 [示例入口](../../examples/demo/main.go) · [重放协调](../../replay/runner.go)
 
 ### 示例工具（`internal/demotools/product.go`）
 
@@ -1457,7 +1457,7 @@ func ProductTools() []agentscope.RegisteredTool
 
 `ProductTools` 为每次组装返回新的工具定义和执行器。两种工具从相同的静态目录读取 `P1001`、`P1002`，`get_product_info` 返回名称、价格与币种，`get_inventory` 返回可用数量，结果都携带商品 ID。它们共享参数校验，要求单个 JSON 对象、符合工具定义的字段和已知的非空 `product_id`。工具结果能直接作为下一轮 Agent 请求里的工具消息。 [商品工具](../../internal/demotools/product.go)
 
-### 三模式入口与配置（`cmd/demo/main.go`）
+### 三模式入口与配置（`examples/demo/main.go`）
 
 ```go
 type demoMode string // "live" | "record" | "replay"
@@ -1496,7 +1496,7 @@ type demoAgentSnapshot struct {
 | `runRecord` / `recordDemo` | 连接 MySQL 并自动执行 `mysql.MigrateUp`，通过 `RecordingModel`、`RecordingToolExecutor` 与 `RecordRun` 录制运行；无论成功还是失败（`StartRun` 自身失败除外）均输出 `Run ID`，便于后续重放。 |
 | `runReplay` | 通过只读快照路径为 `-run-id` 打开 `Session`。省略位置输入时使用历史 `Run.Input`。使用 Replay 模型和工具核对配置、请求与结果，成功复现历史失败时输出该失败的诊断。 |
 
-`live` 需要模型凭证才能获得真实响应。`record` 还要连接数据库并执行迁移。`replay` 依赖历史存储和相同的 Agent 组装规则，模型、工具的调用结果由 Session 提供。CLI 要求的环境变量随这些依赖而变。 [模式与配置](../../cmd/demo/main.go)
+`live` 需要模型凭证才能获得真实响应。`record` 还要连接数据库并执行迁移。`replay` 依赖历史存储和相同的 Agent 组装规则，模型、工具的调用结果由 Session 提供。CLI 要求的环境变量随这些依赖而变。 [模式与配置](../../examples/demo/main.go)
 
 
 # 第八层：只读快照与 Run 查询（`recording/` & `runquery/`）
@@ -2556,7 +2556,7 @@ flowchart TD
 
 本层所列文件命令使用 M2 Loader。调试 M3.2 的 `sdk_events` 或 2.0.0 文件时，应分别使用第五层的 `SDKStore.Snapshot` 或第九层的 `LoadSDKSnapshot`。CLI 的 旧版来源选项不会自动切换到 SDK 存储。
 
-`cmd/agentscope` 处理已有数据。排查一次差异时，先用 `runs` 按时间和运行状态定位两条录制，再用 `diff` 得到分歧所在的 Step。报告中的 Run ID 与 Sequence 可以回到 `inspect` 查找已有明细。需要跨环境比较时，`export` 可以把一个数据库 Run 导出为 Replay Snapshot。启动新 Run 或执行重放仍走第七层的 `cmd/demo`。
+`cmd/agentscope` 处理已有数据。排查一次差异时，先用 `runs` 按时间和运行状态定位两条录制，再用 `diff` 得到分歧所在的 Step。报告中的 Run ID 与 Sequence 可以回到 `inspect` 查找已有明细。需要跨环境比较时，`export` 可以把一个数据库 Run 导出为 Replay Snapshot。启动新 Run 或执行重放仍走第七层的 `examples/demo`。
 
 ## 命令与来源
 

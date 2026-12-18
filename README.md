@@ -18,7 +18,7 @@ AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试�
 - **Record**：在调用边界以 fail-closed 方式将运行元数据与有序交互事件持久化至 MySQL 8.0。
 - **Replay**：在断网或无真实凭证的离线环境中，按语义严格校验历史请求、返回历史响应或历史错误，并在越界触达真实入口时通过 Tripwire 立即阻断。
 
-`cmd/demo` 演示现有 Agent 如何接入录制与重放。`cmd/agentscope` 提供 `runs`、`inspect`、`export`、`diff`、`eval` 和 `test` 六个子命令。Go 测试可用 `agentscopetest` 驱动当前 Agent 执行严格重放或录制回归。 [核心接口](docs/design/core-types.md) · [文档索引](docs/README.md) · [离线样本](testdata/README.md)
+`examples/demo` 演示现有 Agent 如何接入录制与重放。`cmd/agentscope` 提供 `runs`、`inspect`、`export`、`diff`、`eval` 和 `test` 六个子命令。Go 测试可用 `agentscopetest` 驱动当前 Agent 执行严格重放或录制回归。 [核心接口](docs/design/core-types.md) · [文档索引](docs/README.md) · [离线样本](testdata/README.md)
 
 ### 无凭据体验 Eino Graph
 
@@ -54,7 +54,7 @@ AgentScope 通过 **边界录制 + 严格语义匹配（Matcher）+ Tripwire 阻
 
 ```mermaid
 flowchart LR
-    CLI["cmd/demo<br/>-mode=live | record | replay"] --> Agent["internal/demoagent<br/>自定义 Agent Loop"]
+    CLI["examples/demo<br/>-mode=live | record | replay"] --> Agent["internal/demoagent<br/>自定义 Agent Loop"]
 
     Agent -->|Model 接口| MSwitch{"模式装配"}
     Agent -->|ToolRegistry| TSwitch{"工具装配"}
@@ -86,7 +86,7 @@ AgentScope/
 ├── agentscope/                 # 核心领域层：Message、Model、ToolRegistry、SemanticError
 ├── agentscopetest/             # Go 测试中的严格重放、内存录制与断言
 ├── cmd/agentscope/             # 查询、检查、导出、对比、评估及回归套件 CLI
-├── cmd/demo/                   # CLI 示例入口（live / record / replay 三种模式）
+├── examples/demo/                   # CLI 示例入口（live / record / replay 三种模式）
 ├── cmd/eino-demo/              # 多轮流式 Graph 示例
 ├── integrations/eino/          # 独立模块、文档与示例
 ├── experiments/eino-spike/            # Eino 契约实验归档
@@ -144,10 +144,10 @@ cp .env.example .env
 
 | 变量名 | 用途 | 适用范围 |
 | --- | --- | --- |
-| `DEEPSEEK_API_KEY` | DeepSeek API 密钥 | `cmd/demo` 的 `live`/`record` 模式及 Live E2E 测试（**`replay` 模式不需要**） |
-| `DEEPSEEK_MODEL` | 模型名称（默认 `deepseek-flash`） | `cmd/demo` 三种模式及 Live E2E |
+| `DEEPSEEK_API_KEY` | DeepSeek API 密钥 | `examples/demo` 的 `live`/`record` 模式及 Live E2E 测试（**`replay` 模式不需要**） |
+| `DEEPSEEK_MODEL` | 模型名称（默认 `deepseek-flash`） | `examples/demo` 三种模式及 Live E2E |
 | `DEEPSEEK_BASE_URL` | 可选 HTTPS 根地址（默认 `https://api.deepseek.com`） | `live`/`record` 与 Live E2E |
-| `AGENTSCOPE_MYSQL_DSN` | Demo 使用的 MySQL DSN（如 `user:pass@tcp(127.0.0.1:3306)/agentscope`） | `cmd/demo` 的 `record`/`replay` 模式（**`record` 会自动执行 `MigrateUp`，请勿连接生产库**） |
+| `AGENTSCOPE_MYSQL_DSN` | Demo 使用的 MySQL DSN（如 `user:pass@tcp(127.0.0.1:3306)/agentscope`） | `examples/demo` 的 `record`/`replay` 模式（**`record` 会自动执行 `MigrateUp`，请勿连接生产库**） |
 | `AGENTSCOPE_MYSQL_TEST_DSN` | 集成测试专用 MySQL 测试库 DSN（需通过终端环境变量导出） | `./internal/storage/mysql`（要求空库）与 `./test/integration` |
 | `AGENTSCOPE_LIVE_E2E` | 设为 `1` 时启用真实 DeepSeek API E2E 测试 | `./test/integration`（`TestLiveDeepSeekRecordReplay`） |
 
@@ -167,15 +167,15 @@ docker run --rm -d --name agentscope-mysql-test \
 
 ## 6. 如何运行 Demo
 
-`cmd/demo` 提供商品信息助手示例，内置两个本地只读工具：`get_product_info`（查询商品名称、价格、币种）与 `get_inventory`（查询库存数量），示例商品为 `P1001` 与 `P1002`。
+`examples/demo` 提供商品信息助手示例，内置两个本地只读工具：`get_product_info`（查询商品名称、价格、币种）与 `get_inventory`（查询库存数量），示例商品为 `P1001` 与 `P1002`。
 
 `-mode` 可选 `live`、`record`（默认）或 `replay`。回放时用 `-run-id` 指定历史记录，问题文本放在选项之后。以下命令使用默认问题并写入 MySQL。
 
 ```bash
-go run ./cmd/demo
+go run ./examples/demo
 ```
 
-- **数据库迁移**：在 `record` 模式下，`cmd/demo` 会自动调用基于 `golang-migrate` 的 `MigrateUp` 初始化 `runs`、`execution_events` 与 `schema_migrations` 表；`replay` 模式以只读方式打开快照，不执行迁移。
+- **数据库迁移**：在 `record` 模式下，`examples/demo` 会自动调用基于 `golang-migrate` 的 `MigrateUp` 初始化 `runs`、`execution_events` 与 `schema_migrations` 表；`replay` 模式以只读方式打开快照，不执行迁移。
 - **输出说明**：`record` 模式结束时会输出 Agent 回答以及 `Run ID: run-...`（即使 Agent 自身执行失败，只要已建档也会输出 `Run ID`，方便后续直接重放或排查）。
 
 ---
@@ -229,13 +229,13 @@ go test -v -count=1 ./test/integration -run '^TestLiveDeepSeekRecordReplay$'
 ### Live 模式（直接调用真实模型与工具，不写库）
 
 ```bash
-go run ./cmd/demo -mode=live "P1001 的价格和库存分别是多少？"
+go run ./examples/demo -mode=live "P1001 的价格和库存分别是多少？"
 ```
 
 ### Record 模式（调用真实模型并持久化完整轨迹到 MySQL）
 
 ```bash
-go run ./cmd/demo -mode=record "P1001 的价格是多少？"
+go run ./examples/demo -mode=record "P1001 的价格是多少？"
 # 示例输出：
 # 商品 P1001（Mechanical Keyboard）的价格为 79.99 USD。
 # Run ID: run-1a2b3c4d5e6f...
@@ -245,13 +245,13 @@ go run ./cmd/demo -mode=record "P1001 的价格是多少？"
 
 ```bash
 # 1. 使用录制时的原始输入严格重放（默认自动沿用历史 Run.Input）
-go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d5e6f...
+go run ./examples/demo -mode=replay -run-id=run-1a2b3c4d5e6f...
 
 # 2. 故意修改输入，演示输入偏离诊断（报告 replay input_mismatch）
-go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d5e6f... "P1002 的价格是多少？"
+go run ./examples/demo -mode=replay -run-id=run-1a2b3c4d5e6f... "P1002 的价格是多少？"
 
 # 3. 故意修改模型配置，演示配置偏离诊断（报告 replay config_mismatch）
-DEEPSEEK_MODEL=deepseek-chat go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d5e6f...
+DEEPSEEK_MODEL=deepseek-chat go run ./examples/demo -mode=replay -run-id=run-1a2b3c4d5e6f...
 ```
 
 ---
@@ -339,7 +339,7 @@ Instead of forcing you to rewrite your Agent onto a proprietary loop, AgentScope
 - **Record**: Captures run metadata and ordered boundary events into MySQL 8.0 with fail-closed durability.
 - **Replay**: Reproduces a recorded execution strictly offline—without network access or API keys—by semantically matching every model/tool request, restoring historical responses or errors, and blocking unintended real calls with Tripwires.
 
-`cmd/demo` shows how to record and replay an Agent. `cmd/agentscope` provides `runs`, `inspect`, `export`, `diff`, `eval`, and `test`. In Go tests, `agentscopetest` runs the current Agent against a recording or captures a fresh run for evaluation. [Core types](docs/design/core-types.md) · [Documentation](docs/README.md) · [Offline fixtures](testdata/README.md)
+`examples/demo` shows how to record and replay an Agent. `cmd/agentscope` provides `runs`, `inspect`, `export`, `diff`, `eval`, and `test`. In Go tests, `agentscopetest` runs the current Agent against a recording or captures a fresh run for evaluation. [Core types](docs/design/core-types.md) · [Documentation](docs/README.md) · [Offline fixtures](testdata/README.md)
 
 ### Try an Eino Graph without credentials
 
@@ -375,7 +375,7 @@ AgentScope solves this through **Boundary Recording + Semantic Matching + Tripwi
 
 ```mermaid
 flowchart LR
-    CLI["cmd/demo<br/>-mode=live | record | replay"] --> Agent["internal/demoagent<br/>Custom Agent Loop"]
+    CLI["examples/demo<br/>-mode=live | record | replay"] --> Agent["internal/demoagent<br/>Custom Agent Loop"]
 
     Agent -->|Model Interface| MSwitch{"Mode Assembly"}
     Agent -->|ToolRegistry| TSwitch{"Tool Assembly"}
@@ -407,7 +407,7 @@ AgentScope/
 ├── agentscope/                 # Core domain types: Message, Model, ToolRegistry, SemanticError
 ├── agentscopetest/             # Strict replay, in-memory recording, and Go test assertions
 ├── cmd/agentscope/             # Query, inspect, export, diff, eval, and suite commands
-├── cmd/demo/                   # CLI entrypoint supporting live / record / replay modes
+├── examples/demo/                   # CLI entrypoint supporting live / record / replay modes
 ├── cmd/eino-demo/              # Multi-turn streaming Graph demo
 ├── integrations/eino/          # Standalone module, docs and examples
 ├── experiments/eino-spike/            # Archived Eino experiments
@@ -465,10 +465,10 @@ cp .env.example .env
 
 | Variable | Purpose | Scope |
 | --- | --- | --- |
-| `DEEPSEEK_API_KEY` | DeepSeek API key | `cmd/demo` `live`/`record` modes & Live E2E (**not required for `replay`**) |
-| `DEEPSEEK_MODEL` | Model name (default: `deepseek-flash`) | `cmd/demo` all modes & Live E2E |
+| `DEEPSEEK_API_KEY` | DeepSeek API key | `examples/demo` `live`/`record` modes & Live E2E (**not required for `replay`**) |
+| `DEEPSEEK_MODEL` | Model name (default: `deepseek-flash`) | `examples/demo` all modes & Live E2E |
 | `DEEPSEEK_BASE_URL` | Optional HTTPS base URL (default: `https://api.deepseek.com`) | `live`/`record` & Live E2E |
-| `AGENTSCOPE_MYSQL_DSN` | MySQL DSN for Demo (e.g., `user:pass@tcp(127.0.0.1:3306)/agentscope`) | `cmd/demo` `record`/`replay` (**`record` runs `MigrateUp` automatically; do not use production DBs**) |
+| `AGENTSCOPE_MYSQL_DSN` | MySQL DSN for Demo (e.g., `user:pass@tcp(127.0.0.1:3306)/agentscope`) | `examples/demo` `record`/`replay` (**`record` runs `MigrateUp` automatically; do not use production DBs**) |
 | `AGENTSCOPE_MYSQL_TEST_DSN` | Dedicated MySQL DSN for tests (export in shell; not read from `.env`) | `./internal/storage/mysql` (expects empty DB) & `./test/integration` |
 | `AGENTSCOPE_LIVE_E2E` | Set to `1` to enable real DeepSeek API E2E test | `./test/integration` (`TestLiveDeepSeekRecordReplay`) |
 
@@ -488,15 +488,15 @@ docker run --rm -d --name agentscope-mysql-test \
 
 ## 6. Running the Demo
 
-`cmd/demo` runs a product assistant backed by two local read-only tools (`get_product_info` and `get_inventory`) with sample catalog items `P1001` and `P1002`.
+`examples/demo` runs a product assistant backed by two local read-only tools (`get_product_info` and `get_inventory`) with sample catalog items `P1001` and `P1002`.
 
 Set `-mode` to `live`, `record` (the default), or `replay`. For replay, specify the recorded ID with `-run-id`. Place the optional prompt after the flags. The following command records the default prompt in MySQL.
 
 ```bash
-go run ./cmd/demo
+go run ./examples/demo
 ```
 
-- **Auto-migration**: In `record` mode, `cmd/demo` runs `MigrateUp` (powered by `golang-migrate`) to apply embedded `migrations/*.up.sql`. In `replay` mode, it opens a read-only snapshot without modifying the schema.
+- **Auto-migration**: In `record` mode, `examples/demo` runs `MigrateUp` (powered by `golang-migrate`) to apply embedded `migrations/*.up.sql`. In `replay` mode, it opens a read-only snapshot without modifying the schema.
 - **Output**: `record` mode prints the final answer and `Run ID: run-...` (even if the Agent itself fails after `StartRun`, the `Run ID` is printed so the failed execution can be inspected or replayed).
 
 ---
@@ -550,13 +550,13 @@ go test -v -count=1 ./test/integration -run '^TestLiveDeepSeekRecordReplay$'
 ### Live Mode (real model & tools, no database)
 
 ```bash
-go run ./cmd/demo -mode=live "What is the price and stock of P1001?"
+go run ./examples/demo -mode=live "What is the price and stock of P1001?"
 ```
 
 ### Record Mode (real model & tools, persisted to MySQL)
 
 ```bash
-go run ./cmd/demo -mode=record "What is the price of P1001?"
+go run ./examples/demo -mode=record "What is the price of P1001?"
 # Example output:
 # Mechanical Keyboard (P1001) costs 79.99 USD.
 # Run ID: run-1a2b3c4d5e6f...
@@ -566,13 +566,13 @@ go run ./cmd/demo -mode=record "What is the price of P1001?"
 
 ```bash
 # 1. Replay using the recorded historical input (default when no prompt is passed)
-go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d5e6f...
+go run ./examples/demo -mode=replay -run-id=run-1a2b3c4d5e6f...
 
 # 2. Override input to demonstrate mismatch diagnostics (reports replay input_mismatch)
-go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d5e6f... "What is the price of P1002?"
+go run ./examples/demo -mode=replay -run-id=run-1a2b3c4d5e6f... "What is the price of P1002?"
 
 # 3. Override model config to demonstrate config mismatch diagnostics (reports replay config_mismatch)
-DEEPSEEK_MODEL=deepseek-chat go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d5e6f...
+DEEPSEEK_MODEL=deepseek-chat go run ./examples/demo -mode=replay -run-id=run-1a2b3c4d5e6f...
 ```
 
 ---

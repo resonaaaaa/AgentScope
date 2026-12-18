@@ -6,7 +6,7 @@
 |---|---|
 | 在本地体验流式模型、并行工具与离线回放 | 在仓库根目录执行 `go run ./cmd/eino-demo -mode live`。默认使用本地模型。见[三模式运行说明](../integrations/eino/docs/record-replay.md) |
 | 给已有 Eino Graph 接入 SDK | [最小接入](../integrations/eino/docs/getting-started.md) · [模型与调用键](../integrations/eino/docs/model-adapter.md) · [工具与来源](../integrations/eino/docs/tool-integration.md) · [限制](../integrations/eino/docs/limitations.md) |
-| 调试商品 Agent 的顺序录制与回放 | [商品 Demo](../cmd/demo/main.go) 的 Live 和 Record 调用 DeepSeek，Record 和 Replay 需要 MySQL。参数与配置见[根目录说明](../README.md)第 5–8 节 |
+| 调试商品 Agent 的顺序录制与回放 | [商品 Demo](../examples/demo/main.go) 的 Live 和 Record 调用 DeepSeek，Record 和 Replay 需要 MySQL。参数与配置见[根目录说明](../README.md)第 5–8 节 |
 | 检查、比较或评估已有记录 | [命令行工具](../cmd/agentscope/) 读取旧版数据库记录或 v1 文件。[离线样本](../testdata/README.md)可直接用于验证 |
 | 运行测试或复核框架升级风险 | [测试说明与 CI](testing.md) · [Eino 独立实验](../experiments/eino-spike/README.md) |
 

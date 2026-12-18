@@ -8,7 +8,7 @@
 
 | 层次 | 测试对象 | 主要目的 | CI 执行方式 |
 | --- | --- | --- | --- |
-| **Unit Tests** | `agentscope`、`internal/demoagent`、`provider/deepseek`、`recording`、`replay`、`cmd/demo`、`internal/storage/mysql`（迁移校验） | 验证领域校验、Agent 循环、协议映射、录制状态机、匹配器、游标与配置解析等局部逻辑与边界条件 | **默认进入 CI**（`unit` job 执行 `go test -count=1 ./...`） |
+| **Unit Tests** | `agentscope`、`internal/demoagent`、`provider/deepseek`、`recording`、`replay`、`examples/demo`、`internal/storage/mysql`（迁移校验） | 验证领域校验、Agent 循环、协议映射、录制状态机、匹配器、游标与配置解析等局部逻辑与边界条件 | **默认进入 CI**（`unit` job 执行 `go test -count=1 ./...`） |
 | **Replay Tests** | `replay/`（`Session`、`Matcher`、`ReplayModel`、`ReplayToolExecutor`、`ReplayRun`、`Tripwire`） | 验证严格离线重放、请求语义匹配、历史错误恢复、首个偏离保留及真实入口阻断 | **默认进入 CI**（随 `go test -count=1 ./...` 执行，内部使用 `InMemoryRecorder` 或 `httptest.NewTLSServer`） |
 | **Integration Tests** | `internal/storage/mysql`、`test/integration`（MySQL + `httptest` + `recording` + `replay`） | 验证真实 MySQL 8.0 迁移、持久化读写、跨连接池断网重放、偏离矩阵、Tripwire 绕过拦截及损坏录制拒绝 | **需设置 `AGENTSCOPE_MYSQL_TEST_DSN`**；CI 中由 `mysql-integration` job 挂载 `mysql:8.0` 服务执行 |
 | **E2E Tests（Live）** | `test/integration/live_test.go`（`TestLiveDeepSeekRecordReplay`） | 验证真实 DeepSeek API 录制（含两个只读工具调用）后通过 MySQL 离线重放的完整链路 | **不默认进入 CI**；需显式设置 `AGENTSCOPE_LIVE_E2E=1`、`DEEPSEEK_API_KEY` 与 `AGENTSCOPE_MYSQL_TEST_DSN` |
@@ -27,7 +27,7 @@
 | **Diff (`diff/`, `cmd/agentscope/`)** | 确定性 LCS、精确 JSON 数值、消息历史增量及回退、执行与录制失败、未知尾部、指标覆盖、首个分歧、资源上限及报告凭证保护 |
 | **Tripwire (`replay/tripwire.go`)** | 拦截 `deepseek.Client` HTTP 传输层（关闭而不读取 `req.Body`）、拦截 `TripwireToolExecutor`、端到端验证重放与绕过场景下真实 HTTP 与工具调用计数均为 `0` |
 | **MySQL Recorder (`internal/storage/mysql/`)** | 版本化迁移（幂等与 `MigrateDown` 回滚）、独立连接池 `Snapshot` 读取、事务边界、`FinishRun` 原子最终化、网络错误重试与提交确认（`verifyEvent`）、唯一键冲突（`ErrEventConflict`/`ErrSequenceConflict`）与 `ErrUnconfirmed` |
-| **Integration & Demo (`test/integration/`, `cmd/demo/`)** | 真实 MySQL 跨连接池 Record → 断网 Replay（含完整失败 Run 重放与两个只读工具）、输入/配置/模型/消息/参数/工具定义/工具名/工具参数偏离与 Tripwire 绕过、未完成/损坏录制拒绝、`.env` 与环境变量优先级及脱敏配置校验 |
+| **Integration & Demo (`test/integration/`, `examples/demo/`)** | 真实 MySQL 跨连接池 Record → 断网 Replay（含完整失败 Run 重放与两个只读工具）、输入/配置/模型/消息/参数/工具定义/工具名/工具参数偏离与 Tripwire 绕过、未完成/损坏录制拒绝、`.env` 与环境变量优先级及脱敏配置校验 |
 
 ---
 
