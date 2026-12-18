@@ -2510,24 +2510,7 @@ Run 指标复用 `Trace.Summary()`，Token 保留 `complete`、`partial`、`unav
 
 变化的单步耗时、Usage 或覆盖率不会改变 `StepDiff.Classification`。例如模型响应完全相同但 Usage 从缺失变为已上报，该步仍可为 `unchanged`，同时进入 `Metrics.Steps`。 `ChangeCount()` 和 `FirstDivergence()` 都与该指标条目无关。 [指标测试](../../diff/compare_test.go)
 
-## 合成样本的比较结果
 
-合成样本跟踪了两次 `lookup` 调用和一次候选侧的录制中断，适合检查第一个差异与观测缺口如何同时呈现。下面是仓库样本的命令入口。两份文件都可直接交给 Loader。修改 Payload 的格式化空白也会改变完整性摘要。 [基线样本](../../testdata/diff-baseline.json) · [候选样本](../../testdata/diff-candidate.json)
-
-```bash
-go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
-```
-
-| 对齐位置 | 基线 Sequence | 候选 Sequence | 实际结果 |
-| --- | --- | --- | --- |
-| `Step 1`，模型调用 | `2..3` | `2..3` | `unchanged`，默认文本折叠，完整 JSON 保留。 |
-| `Step 2`，第一次 `lookup` | `4..5` | `4..5` | `modified`，`tool_input` 和 `tool_output` 变化。`FirstDivergence.StepIndex` 为 `1`，文本标为 `First Divergence`。 |
-| `Step 3`，第二次 `lookup` | `6..7` | 只有 `6` | `modified`，只报告 `status` 变化。候选定位无 Finished，同时报告 `unpaired_call`。 |
-| 基线最后一条 Model Step | `8..9` | 尾部未观测 | `not_observed`，`side` 为 `candidate`。此条出现在录制完整性报告。 |
-
-样本的 `change_count` 为 `8`，由两个变化的 Step 和六条完整性变化组成。六条分别是录制状态、录制错误 Kind、录制错误 Code、候选尾部未观测、第二次工具调用未配对以及基线末尾 Model Step 在候选侧未观测。双方初始条件相同，候选又缺少 Run 结束事实，所以 `condition_changes` 和 `run_result_changes` 均为空。
-
-基线 Run 耗时 `1,000,000,000 ns`，候选耗时为 `null`。双方只收到一次 Usage，Token 总数同为 `12`。基线观察到两次模型调用，其中一次没有 Usage，覆盖为 `partial`。候选只观察到一次且该次有 Usage，覆盖为 `complete`。这与候选的 `RecordingStatus == failed` 可以同时成立。`metrics.steps` 只包含第二次工具调用，基线耗时 1 秒，候选缺少结束时间。
 
 ## 包位置
 
@@ -2540,40 +2523,6 @@ diff/compare.go       — 对齐路径、语义比较、录制完整性与指标
 diff/compare_test.go  — 合成 Trace 和算法边界测试
 internal/jsonvalue/   — Diff、Replay 与 Evaluator 共用的 JSON 解析、比较和摘要
 ```
-
-## M2.2 实现与验证
-
-### P2 实现与测试覆盖
-
-| 工作记录 | 当前实现与可核查证据 |
-| --- | --- |
-| P2.1 · 输入、JSON 与保护 | `validateInput`、`inspect.Trace.Validate`、`businessJSON`、`internal/jsonvalue`。`TestRejectInvalidAndBoundedInputs` 覆盖诊断格式、重复 CallID 和非法工具定义 JSON。`TestExecutionChangesUseSemanticJSONAndIgnoreIdentifiers` 覆盖对象键序、数组换序、大整数、负零和不同调用 ID。`TestReportDoesNotExposePayloadsOrCredentials` 检查报告中的假凭证、业务文本和配置值。 [Diff 测试](../../diff/compare_test.go) · [Replay 测试](../../replay/matcher_test.go) |
-| P2.2 · 确定性 Step 对齐 | `align` 与 Compare 的 Kind/工具名权重。`TestAlignmentOrderAndToolPreference` 核对同名优先、重复同名时的下标选择、Model/Tool 换位及多次运行稳定性。千步对千步的矩阵上限由输入校验测试验证。 [对齐实现](../../diff/align.go) · [对齐测试](../../diff/compare_test.go) |
-| P2.3 · 字段、消息历史与指标 | `prepareTrace`、`messageHistory`、`compareConditions`、`compareStep`、`compareResult`。`TestConditionsAndMetricsDoNotCauseDivergence` 覆盖自比、初始 Prompt、配置缺省与 `null`、初始工具定义及单独的 Usage/时间变化。`TestHistoryAppendAndRewrite` 覆盖后续模型设置、历史追加、裁剪、改写和重复抑制。 [Diff 测试](../../diff/compare_test.go) |
-| P2.4 · 不完整录制与展示 | `recordLocations`、`addSingleSteps`、`FirstDivergence`。`TestIncompleteTailAndKnownFailure` 同时验证有后续配对点的删除、仅尾部未知时不产生首个分歧、pending 状态和失败 Run 的结果分类。样本可核对文本的先后标记和 JSON 的实际下标。 [Diff 测试](../../diff/compare_test.go) · [离线 CLI 测试](../../cmd/agentscope/diff_test.go) |
-| P2.5 · CLI、来源与验收 | `diffSource.load` 与 `runDiff`。`TestDiffOffline` 给 CLI 注入假凭证，核对文本收起、展开、完整 JSON 和错误状态码。`TestMySQLCLI` 录制两个输出不同的 Run，验证数据库双来源及两种混合顺序，期望首个分歧定位 Run 结果，然后按本次生成的 Run ID 清理两张表。 [离线 CLI 测试](../../cmd/agentscope/diff_test.go) · [MySQL CLI 测试](../../cmd/agentscope/mysql_test.go) |
-
-### 共享校验与后续范围
-
-在 2026-12-10 的 M2.2 核对中，两份 Diff 快照和 M2.1 的 `snapshot-v1.json` 因 Payload 格式化空白与保存的摘要不符而无法直接加载。在内存中应用 `json.Compact` 后，三个样本均能通过 Loader。这个问题定位在文件字节与摘要的一致性。 [摘要验算和 Writer](../../snapshotfile/file.go) · [版本样本测试](../../snapshotfile/file_test.go)
-
-`snapshot-v1.json` 及两份 Diff 快照已经恢复为生成时的紧凑格式。修改样本时使用 `WriteReplaySnapshot` 同时生成载荷与摘要。 [Writer](../../snapshotfile/file.go) · [版本样本测试](../../snapshotfile/file_test.go)
-
-M2.3 将 `running` 携带最终结果的检查放在 `Snapshot.Validate`，读取、检查、对比和评估使用同一条约束。最初位于 Diff 的事件位置校验已移入 [inspect/validate.go](../../inspect/validate.go)。
-
-此前的复现是向 `RunRunning`、`FinishedAt == nil` 的候选填入合法 `Run.Output`。`Compare` 当时接受输入，但结果比较以结束时间为门槛，因此没有 Run 结果变化，也没有首个分歧。M2.3 增加回归用例，确认此类轨迹在比较前返回 `ErrInvalidTrace`。运行途中仍可以保留不完整录制的 `RecordingError`。 [共享校验](../../recording/snapshot.go) · [Diff 输入回归](../../diff/compare_test.go)
-
-共享 JSON 解析器也从这一阶段开始拒绝重复对象键。`prepareTrace` 中解析失败的业务字段随比较输入错误返回。合法 JSON 的数学值比较、Step 对齐和报告分类延续 M2.2 的约定。 [Diff 输入](../../diff/input.go) · [共享解析](../../internal/jsonvalue/value.go)
-
-M2.2 初次核对时，设计草案页首仍标记 P2 待实施，当时的分支和工作记录已包含 Go API、CLI 与样本。此后草案已同步实施状态。M2 Diff 中的 `Subsequent Difference` 只表示执行顺序，因果级联判定与并行 `ToolCallGroup` 的比较仍属于后续设计。M3.2 的并行调用已经能录制和回放，比较入口仍接收第十层的 `inspect.Trace`。 [M2 设计草案](./M2设计草案.md) · [M2.2 工作记录](../work%20record/工作记录%20M2.2.md)
-
-### 验证范围
-
-2026-12-10 的 M2.2 本地核对中，`go vet ./...` 通过。全量测试有 `TestDiffOffline` 与 `TestLoadVersionOneSample` 因上述摘要问题失败。临时压缩载荷后验证了变化总数 `8`、首个分歧下标 `1`，以及基线 `partial`、候选 `complete` 的 Token 覆盖。当时还通过临时测试验证了本章 Go 示例的正常比较、诊断文件拒绝和无效文件的错误传播。该次本地核对缺少测试 DSN，`TestMySQLCLI` 跳过。M2.2 工作记录另载有使用 MySQL 8.0.46 的历史验收。 [离线 CLI 测试](../../cmd/agentscope/diff_test.go) · [M2.2 验收记录](../work%20record/工作记录%20M2.2.md#验收记录)
-
-2026-12-14 的回归测试直接读取仓库中的三份快照，`TestDiffOffline` 和 `TestLoadVersionOneSample` 均通过。 [离线 CLI 测试](../../cmd/agentscope/diff_test.go) · [版本样本测试](../../snapshotfile/file_test.go)
-
-独立 MySQL 验收同时覆盖两条数据库 Run 的对比、两种混合来源顺序，以及同一条 Run 经数据库和快照评估的一致性。 [MySQL CLI 测试](../../cmd/agentscope/mysql_test.go) · [M2.3 工作记录](../work%20record/工作记录%20M2.3.md)
 
 # 第十二层　查询、检查、导出、对比、评估与回归入口（`cmd/agentscope/`）
 
@@ -2649,10 +2598,6 @@ func atomicWrite(path string, write func(io.Writer) error) error
 文件 Writer 接收任意 `io.Writer`，能在写入前准备好完整数据，但设备写入失败时仍可能留下部分字节。CLI 在目标目录创建临时文件，等 Writer、`Sync` 和 `Close` 都成功后，才用 `os.Rename` 提交正式路径。中途失败会清理临时文件。这样可以在写入原始数据或处理后数据时使用相同的文件提交过程。 [文件 Writer](../../snapshotfile/file.go) · [CLI 文件提交](../../cmd/agentscope/export.go)
 
 默认目录是被 Git 忽略的 `.agentscope/snapshots/`，默认名为 `run-<id>.<format>.json`。包含不安全字符、过长或被识别含凭证的 ID 会转成 SHA-256 十六进制串。传入 `--out` 时，目标父目录必须已经存在。第九层定义 Replay 文件值的保留规则和诊断文件的展示保护。
-
-## 当前阶段与后续设计
-
-M2.1 提供列表、快照读写和 Inspect，M2.2 加入 Diff，M2.3 加入 Evaluator 和 `eval`，M2.4 加入 Regression Suite、Go Testing Helper 和 `test`。 [M2 设计草案](./M2设计草案.md)
 
 ## diff 的来源装配与输出（`cmd/agentscope/diff.go`）
 
@@ -2870,22 +2815,6 @@ func EvaluateReplayFile(ctx context.Context, src io.Reader, config []byte) (eval
 
 编译规则集后可直接对多条 Trace 调用 `Evaluate`，省去重复编译。`err == nil` 表示评估完成，调用方再用 `result.Passed()` 决定业务结论。规则未通过时通过 `result.Results` 读取全部规则结果及定位。
 
-## M2.3 验收与工作记录
-
-两份 M2.2 合成快照继续作为验收数据。基线完整录制了两次模型调用，第二次未报告 Usage。候选录制中断，唯一已观测的模型调用报告了 Usage。两侧已知用量都是 12 Tokens。因此预算上限 10 可确认两侧都违规，上限 100 时两侧都证据不足。基线定位 `model-2`、`step_index=3`、`started_sequence=8` 的 Usage 缺口，候选定位录制尾部。候选第一次 `lookup` 的实际入参 `/id` 为 `2`，与规则期待的 `1` 不符，定位 `step_index=1`、`started_sequence=4`。 [两条轨迹的规则矩阵](../../evaluate/evaluate_test.go)
-
-| 快照与配置 | 通过 / 失败 / Issue | CLI 退出码 |
-| --- | --- | ---: |
-| 基线使用六条规则 | 6 / 0 / 0 | 0 |
-| 基线使用七条规则，增加 Total Tokens 上限 100 | 6 / 1 / 1 | 1 |
-| 候选使用相同七条规则 | 1 / 6 / 6 | 1 |
-
-六条规则覆盖 Run 状态、输出包含、必需工具、工具次数、入参与模型调用预算。测试还覆盖非规则 JSON 返回 `2`，不存在的快照和输出故障返回 `3`。 [六条规则](../../testdata/eval-rules-pass.json) · [七条规则](../../testdata/eval-rules-fail.json) · [CLI 验收](../../cmd/agentscope/eval_test.go)
-
-2026-12-14 的 M2.3 工作记录载明 Go 1.27.0 下离线全量测试与 `go vet ./...` 通过，`evaluate` 语句覆盖率为 98.6%。独立 MySQL 8.0.46 验收中，同一 Run 直接评估与导出后离线评估的 JSON 逐字节一致。入参违规均指向 `tool_input/id`、`step_index=0`、`started_sequence=2`、`call_id=eval-call`。临时测试数据及实例的清理结果见工作记录。 [M2.3 验收记录](../work%20record/工作记录%20M2.3.md) · [MySQL 集成测试](../../cmd/agentscope/mysql_test.go)
-
-第 9.10 节的六项选择已随 M2.3 落地，实际 Go 入口另提供可选凭证参数，CLI 规则文件上限为 16 MiB。M2.4 复用 Eval 的规则编译和结果模型。 [M2 实施设计](./M2设计草案.md) · [M2.3 工作记录](../work%20record/工作记录%20M2.3.md)
-
 ## 包位置
 
 ```text
@@ -2997,18 +2926,6 @@ agentscope test --suite testdata/m24/suite.json --json
 `runTest` 只接受 `--suite` 和可选 `--json`。配置文件经与 Eval 共用的 `readConfig` 读取，上限 16 MiB。快照相对路径从 Suite 文件所在目录计算。`NeedsMySQL()` 同时检查候选和基线，存在数据库来源时只装配一个 Reader。缺失或无效 DSN 返回 `2`。连接失败时保留该错误供数据库 Case 使用，本地快照 Case 继续执行。
 
 CLI 按声明顺序输出。默认文本展开评估明细，并在有 Diff 时列出变化总数与首个分歧，JSON 保留完整结构。规则失败且报告成功返回 `1`，全部通过返回 `0`，非法配置返回 `2`，任何 Case 执行错误或写入失败返回 `3`。执行错误优先于规则失败。配置文件打不开时由 stderr 报告固定错误。 [CLI](../../cmd/agentscope/test.go) · [配置、混合来源与 I/O 测试](../../cmd/agentscope/test_test.go)
-
-## M2.4 实现与验收
-
-| 入口 | 样本与结果 |
-| --- | --- |
-| Suite CLI | 仓库样本的基线 Case 通过，候选在第一次 `lookup` 的 Sequence 4 因 `/id` 不符而失败，报告保留 Diff，退出 `1`。无效 Suite 返回 `2`，文件或输出故障返回 `3`。 |
-| 严格离线重放 | `replay-stock.json` 记录模型、工具、模型三次调用。当前 Agent 可严格重放。改 Prompt 在 Sequence 2 定位请求偏离，改工具参数在 Sequence 4 定位。 |
-| 本地 TLS 受控回归 | 基线、候选和修复后的候选由内存 Recorder 记录。候选参数违规定位到 Sequence 4，修复后通过。Go Helper 与导出后由 CLI 求得的规则明细及首个 Diff 分歧一致。 |
-| MySQL 集成 | M2.4 工作记录载明临时 MySQL 8.0.46 上 `TestMySQLCLI` 通过。文件与 MySQL 基线的两个组合方向均保留 Sequence 2 的入参违规，本次录制数据已清理。 |
-| 真实模型回归 | `TestLiveProviderRegression` 默认跳过。显式启用后使用内存 Recorder 和受控工具，Agent 超时 25 秒、最多两次模型调用。M2.4 工作记录只验证默认门控，未执行真实 DeepSeek 请求。 |
-
-M2.4 工作记录载明 Windows amd64、Go 1.27.0 下离线全量测试与 `go vet ./...` 通过。默认 CI 运行离线和受控用例，MySQL 专项沿用已有 `mysql-integration` Job。 [M2.4 工作记录](../work%20record/工作记录%20M2.4.md) · [严格重放样本](../../testdata/m24/replay-stock.json) · [受控与 Live 测试](../../test/integration/regression_test.go) · [CI](../../.github/workflows/ci.yml)
 
 ## 包位置
 

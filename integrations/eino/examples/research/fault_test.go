@@ -15,6 +15,28 @@ import (
 
 var injected = errors.New("injected failure")
 
+// Recording preserves the Go error chain. Replay restores the SDK's semantic code.
+func TestToolFailureReplay(t *testing.T) {
+	p := new(provider)
+	var calls atomic.Int32
+	a := agent(t, p, func(_ context.Context, name string) error {
+		calls.Add(1)
+		if name == "calculate" {
+			return errors.Join(injected, context.DeadlineExceeded)
+		}
+		return nil
+	})
+	store := new(recording.InMemoryRecorder).SDK()
+	record, err := a.Run(t.Context(), as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "", Question, nil)
+	if !errors.Is(err, injected) || !errors.Is(err, context.DeadlineExceeded) || calls.Load() != 4 || p.calls.Load() != 2 {
+		t.Fatal(record, err)
+	}
+	replay, err := a.Run(t.Context(), as.ScopeConfig{Mode: as.ModeReplay, SnapshotReader: store}, record.RunID, Question, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || record.Status != as.RunStatusCancelled || replay.Status != record.Status || calls.Load() != 4 || p.calls.Load() != 2 {
+		t.Fatal(replay, err)
+	}
+}
+
 type reject struct {
 	kind string
 	as.Recorder
@@ -42,11 +64,22 @@ func TestRecorderStopsGraph(t *testing.T) {
 			if !errors.Is(err, as.ErrRecording) || errors.Is(err, as.ErrScopeHasActiveRuns) || p.calls.Load() != tc.models || tools.Load() != tc.tools || result.Status == as.RunStatusSucceeded {
 				t.Fatal(result, err, p.calls.Load(), tools.Load())
 			}
-			if tc.kind != as.EventRunFinished {
-				events, err := store.Snapshot(t.Context(), result.RunID)
-				must(t, err)
-				assertOutcome(t, events, as.RunStatusFailed)
+			events, err := store.Snapshot(t.Context(), result.RunID)
+			must(t, err)
+			counts := map[string]int{}
+			for _, event := range events {
+				counts[event.Kind]++
 			}
+			if counts[tc.kind] != 0 || counts[as.EventToolCallStarted] != int(tc.tools) {
+				t.Fatal("unexpected committed prefix", counts)
+			}
+			if tc.kind == as.EventRunFinished {
+				if result.Status != "" || counts[as.EventToolCallFinished] != 4 || counts[as.EventModelCallFinished] != 3 {
+					t.Fatal("graph succeeded but final commit failed", result, counts)
+				}
+				return
+			}
+			assertOutcome(t, events, as.RunStatusFailed)
 		})
 	}
 }

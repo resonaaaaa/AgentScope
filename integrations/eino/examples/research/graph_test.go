@@ -137,4 +137,11 @@ func assertOutcome(t *testing.T, events []as.ExecutionEvent, status as.RunStatus
 	if last.Kind != as.EventRunFinished || outcome.Status != status {
 		t.Fatal(last.Kind, outcome)
 	}
+	if outcome.Error == nil {
+		if status == as.RunStatusFailed {
+			t.Fatal("failed run without error")
+		}
+	} else if status == as.RunStatusSucceeded || strings.TrimSpace(outcome.Error.Code) == "" || strings.TrimSpace(outcome.Error.Message) == "" {
+		t.Fatal("invalid outcome", outcome)
+	}
 }
