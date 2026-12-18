@@ -61,6 +61,18 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 -timeout 240s ./...
+      - name: Test external imports against this checkout
+        env:
+          GOWORK: "off"
+        run: |
+          consumer="$(mktemp -d)"
+          cp testdata/consumer/consumer_test.go "$consumer/"
+          cd "$consumer"
+          go mod init example.org/consumer
+          go mod edit -replace github.com/resonaaaaa/AgentScope="$GITHUB_WORKSPACE"
+          go mod edit -replace github.com/resonaaaaa/AgentScope/integrations/eino="$GITHUB_WORKSPACE/integrations/eino"
+          go mod tidy
+          go test -count=1 ./...
       - name: Verify module interoperability
         run: |
           export GOWORK="$RUNNER_TEMP/go.work"
