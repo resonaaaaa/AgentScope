@@ -831,7 +831,7 @@ replay/（见第六层）
 
 录制测试利用假模型和假工具直接观测调用次数，并把 Started 或 Finished 的写入切换为失败。这样可以分别核对底层操作是否发生、结果是否交付，以及联合错误中是否保留了两个原因。 [录制测试](../../recording/recording_test.go)
 
-# 第五层：持久化存储层（`internal/storage/mysql/` & `migrations/`）
+# 第五层：持久化存储层（`internal/storage/mysql/` & `storage/mysql/migrations/`）
 
 两套存储沿用同一连接池，各自维护 Run 行和事件表。SDK 的写入事务还负责确认同一事件的重试。
 
@@ -852,7 +852,7 @@ flowchart TD
 
 ## SDK 的独立表与事务（M3.1～M3.2）
 
-`(*mysql.Recorder).SDK()` 返回复用连接池的 `*SDKStore`。部署 SDK 存储时需应用 [003_sdk.up.sql](../../migrations/003_sdk.up.sql)。[回滚脚本](../../migrations/003_sdk.down.sql) 对应这两张表。原有 Run 查询沿用本层后文的表结构。
+`(*mysql.Recorder).SDK()` 返回复用连接池的 `*SDKStore`。部署 SDK 存储时需应用 [003_sdk.up.sql](../../storage/mysql/migrations/003_sdk.up.sql)。[回滚脚本](../../storage/mysql/migrations/003_sdk.down.sql) 对应这两张表。原有 Run 查询沿用本层后文的表结构。
 
 | 表 | 约束与内容 |
 | --- | --- |
@@ -876,7 +876,7 @@ UNIQUE KEY uq_event_id (event_id),
 UNIQUE KEY uq_run_sequence (run_id, sequence)
 ```
 
-同一个 `event_id` 可以用于识别一次调用内部的重试，`(run_id, sequence)` 则防止两次写入占据同一个历史位置。命中任一约束后，仍需对照完整事件内容。 [初始表结构](../../migrations/001_recording.up.sql)
+同一个 `event_id` 可以用于识别一次调用内部的重试，`(run_id, sequence)` 则防止两次写入占据同一个历史位置。命中任一约束后，仍需对照完整事件内容。 [初始表结构](../../storage/mysql/migrations/001_recording.up.sql)
 
 ### 写入与事务边界
 
@@ -1145,11 +1145,11 @@ internal/storage/mysql/list_runs.go     — ListRuns、摘要查询与游标分�
 internal/storage/mysql/migrate.go       — 基于 golang-migrate 的 MigrateUp、MigrateDown（iofs + mysql）
 internal/storage/mysql/migrate_test.go  — 内嵌迁移源校验与 DSN 前置检查单元测试
 internal/storage/mysql/recorder_test.go — 集成测试（需要 AGENTSCOPE_MYSQL_TEST_DSN）
-migrations/migrations.go                — //go:embed *.sql
-migrations/001_recording.up.sql         — 001 正向建表迁移
-migrations/001_recording.down.sql       — 001 回滚删表迁移
-migrations/002_run_query.up.sql          — 002 增加 Run 列表索引
-migrations/002_run_query.down.sql        — 002 删除 Run 列表索引
+storage/mysql/migrations/migrations.go                — //go:embed *.sql
+storage/mysql/migrations/001_recording.up.sql         — 001 正向建表迁移
+storage/mysql/migrations/001_recording.down.sql       — 001 回滚删表迁移
+storage/mysql/migrations/002_run_query.up.sql          — 002 增加 Run 列表索引
+storage/mysql/migrations/002_run_query.down.sql        — 002 删除 Run 列表索引
 ```
 
 # 第六层：Replay 重放层（`replay/`）
@@ -1648,7 +1648,7 @@ LIMIT ? -- filter.Limit + 1
 
 查询读取 `Limit + 1` 条，有额外条目即可生成下一页游标。游标须指向本页已返回的最后一条；若取额外条目，下一页的严格比较会跳过它。后续调用沿用原筛选条件，以 `started_at` 和 `id` 共同确定下一段顺序。并发写入仍可能改变后续请求能读到的结果，多个页面各有自己的读取时点。
 
-`migrations/002_run_query.up.sql` 在 `runs(started_at, id)` 上建立 `idx_runs_started_at_id`，对应 Down 删除索引；`001_recording` 的表结构保持原状。当前实现只提供游标分页，未提供偏移量分页接口。
+`storage/mysql/migrations/002_run_query.up.sql` 在 `runs(started_at, id)` 上建立 `idx_runs_started_at_id`，对应 Down 删除索引；`001_recording` 的表结构保持原状。当前实现只提供游标分页，未提供偏移量分页接口。
 
 ## 包位置
 
@@ -1658,8 +1658,8 @@ recording/memory.go                    — InMemoryRecorder.Snapshot、独立副
 runquery/query.go                      — RunFilter、RunCursor、RunPage、RunLister、CeilMicrosecond
 internal/storage/mysql/snapshot.go     — 一致性事务读取及存储专属校验
 internal/storage/mysql/list_runs.go    — 摘要查询、筛选和游标分页
-migrations/002_run_query.up.sql        — Run 列表索引
-migrations/002_run_query.down.sql      — 删除 Run 列表索引
+storage/mysql/migrations/002_run_query.up.sql        — Run 列表索引
+storage/mysql/migrations/002_run_query.down.sql      — 删除 Run 列表索引
 ```
 
 # 第九层：快照文件与展示保护（`snapshotfile/`）

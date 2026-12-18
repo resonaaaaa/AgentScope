@@ -109,7 +109,7 @@ AgentScope/
 │   ├── demoagent/              # 示例自定义 Agent Loop（顺序工具调用、步数与超时控制）
 │   ├── demotools/              # 示例本地只读工具（get_product_info、get_inventory）
 │   └── storage/mysql/          # MySQL Recorder、一致性 Snapshot、单次调用重试与 golang-migrate 封装
-├── migrations/                 # 录制、查询索引与 SDK 迁移（001–003）
+├── storage/mysql/migrations/                 # 录制、查询索引与 SDK 迁移（001–003）
 ├── provider/deepseek/          # DeepSeek 同步与流式适配
 ├── recording/                  # Recorder 接口、InMemoryRecorder、RecordRun 与边界装饰器
 ├── regression/                 # Suite 配置、Case 执行及结果汇总
@@ -430,7 +430,7 @@ AgentScope/
 │   ├── demoagent/              # Sample custom Agent loop (sequential tool calls, loop & timeout limits)
 │   ├── demotools/              # Sample read-only local tools (get_product_info, get_inventory)
 │   └── storage/mysql/          # MySQL Recorder, Snapshot validation, retry confirmation & golang-migrate
-├── migrations/                 # Recording, query index and SDK migrations (001–003)
+├── storage/mysql/migrations/                 # Recording, query index and SDK migrations (001–003)
 ├── provider/deepseek/          # Synchronous and streaming DeepSeek adapter
 ├── recording/                  # Recorder interface, InMemoryRecorder, RecordRun & decorators
 ├── regression/                 # Suite configuration, case execution, and summaries
@@ -496,7 +496,7 @@ Set `-mode` to `live`, `record` (the default), or `replay`. For replay, specify 
 go run ./examples/demo
 ```
 
-- **Auto-migration**: In `record` mode, `examples/demo` runs `MigrateUp` (powered by `golang-migrate`) to apply embedded `migrations/*.up.sql`. In `replay` mode, it opens a read-only snapshot without modifying the schema.
+- **Auto-migration**: In `record` mode, `examples/demo` runs `MigrateUp` (powered by `golang-migrate`) to apply embedded `storage/mysql/migrations/*.up.sql`. In `replay` mode, it opens a read-only snapshot without modifying the schema.
 - **Output**: `record` mode prints the final answer and `Run ID: run-...` (even if the Agent itself fails after `StartRun`, the `Run ID` is printed so the failed execution can be inspected or replayed).
 
 ---

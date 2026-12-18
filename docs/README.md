@@ -18,7 +18,7 @@ SDK 的 Scope、Run 和 Eino 示例使用 v2 事件。回放通过稳定调用�
 
 ## 存储与快照
 
-同一个 Recorder 的 v1 接口和 `.SDK()` 视图分别读取各自的记录。[内存实现](../recording/sdk_memory.go)共享实例锁。[MySQL 实现](../internal/storage/mysql/sdk_store.go)保留在 internal，v1 查询使用 runs 表，SDK 使用独立的 sdk_runs 和 sdk_events 表。已有库按顺序应用[迁移](../migrations/)，001 建立 v1 表，002 增加查询索引，003 增加 SDK 表。升级前先备份，回退 003 会删除 SDK 数据。
+同一个 Recorder 的 v1 接口和 `.SDK()` 视图分别读取各自的记录。[内存实现](../recording/sdk_memory.go)共享实例锁。[MySQL 实现](../internal/storage/mysql/sdk_store.go)保留在 internal，v1 查询使用 runs 表，SDK 使用独立的 sdk_runs 和 sdk_events 表。已有库按顺序应用[迁移](../storage/mysql/migrations/)，001 建立 v1 表，002 增加查询索引，003 增加 SDK 表。升级前先备份，回退 003 会删除 SDK 数据。
 
 [v1 文件](../snapshotfile/v1_file.go)和 [v2 文件](../snapshotfile/v2_sdk.go)共用[文件外层结构和摘要算法](../snapshotfile/envelope.go)，各自校验内容。摘要覆盖格式、版本和原始 Payload 字节，重新排版 Payload 也会影响校验。
 
