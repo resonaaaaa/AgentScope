@@ -20,6 +20,9 @@ func runDiff(ctx context.Context, args []string, out io.Writer) error {
 	if len(positionals) != 4 {
 		return badArgs("diff requires two sources: (run ID | snapshot PATH) (run ID | snapshot PATH)")
 	}
+	if sdkKind(positionals[0]) || sdkKind(positionals[2]) {
+		return diffSDK(ctx, positionals, out, *asJSON, *showUnchanged)
+	}
 	left, err := parseSource("diff", positionals[0], positionals[1])
 	if err != nil {
 		return err
