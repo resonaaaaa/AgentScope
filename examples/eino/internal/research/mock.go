@@ -10,7 +10,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-// Mock is a deterministic, credential-free model for the four example programs.
+// Mock is a deterministic, credential-free model for the research demo.
 type Mock struct{}
 
 func (Mock) WithTools([]*schema.ToolInfo) (model.ToolCallingChatModel, error) { return Mock{}, nil }

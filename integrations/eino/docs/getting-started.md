@@ -23,6 +23,6 @@ return g.AddLambdaNode("tools", compose.InvokableLambdaWithOption(node.Invoke))
 
 ## 从零搭建多轮 Agent
 
-[Research Graph](../examples/research/graph.go) 将历史消息保存在单次调用的会话中。planner 读取模型流，合并完整消息。有工具声明时 Graph 转入 tools 节点，将回复追加到历史，再进入 planner。模型返回正文且没有工具声明时 Graph 结束。每次运行最多执行 11 个节点。
+[Research Graph](../../../examples/eino/internal/research/graph.go) 将历史消息保存在单次调用的会话中。planner 读取模型流，合并完整消息。有工具声明时 Graph 转入 tools 节点，将回复追加到历史，再进入 planner。模型返回正文且没有工具声明时 Graph 结束。每次运行最多执行 11 个节点。
 
-[装配入口](../examples/record-replay/main.go) 用同一组工具分别创建带模型的录制实例和无模型的回放实例。`Agent.Run` 每次创建独立 Scope 和 Run，按成功、失败或取消提交结果，再关闭 Scope。外部数据库连接由创建方关闭。
+[装配入口](../../../examples/eino/main.go) 用同一组工具分别创建带模型的录制实例和无模型的回放实例。`Agent.Run` 每次创建独立 Scope 和 Run，按成功、失败或取消提交结果，再关闭 Scope。外部数据库连接由创建方关闭。

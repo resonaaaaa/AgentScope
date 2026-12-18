@@ -25,7 +25,7 @@ AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试�
 在仓库根目录运行以下命令。默认模型和工具在本地执行，无需 MySQL。录制与回放步骤见 [Eino 指南](integrations/eino/docs/record-replay.md)。
 
 ```sh
-go run ./cmd/eino-demo -mode live
+go run ./examples/eino -mode live
 ```
 
 下文的商品 Demo 使用顺序录制和 v1 快照。Eino Demo 使用 SDK v2 快照，回放时请沿用对应的 Demo。
@@ -87,7 +87,7 @@ AgentScope/
 ├── agentscopetest/             # Go 测试中的严格重放、内存录制与断言
 ├── cmd/agentscope/             # 查询、检查、导出、对比、评估及回归套件 CLI
 ├── examples/demo/                   # CLI 示例入口（live / record / replay 三种模式）
-├── cmd/eino-demo/              # 多轮流式 Graph 示例
+├── examples/eino/              # 多轮流式 Graph 示例
 ├── integrations/eino/          # 独立模块、文档与示例
 ├── experiments/eino-spike/            # Eino 契约实验归档
 ├── diff/                       # 轨迹对齐、字段比较及结构化报告
@@ -185,8 +185,8 @@ go run ./examples/demo
 ### 单元测试与静态检查
 
 ```bash
-go vet ./... ./integrations/eino/... ./cmd/eino-demo/...
-go test -count=1 ./... ./integrations/eino/... ./cmd/eino-demo/...
+go vet ./... ./integrations/eino/... ./examples/eino/...
+go test -count=1 ./... ./integrations/eino/... ./examples/eino/...
 ```
 
 > 未设置 `AGENTSCOPE_MYSQL_TEST_DSN` 和 `AGENTSCOPE_LIVE_E2E=1` 时，依赖真实 MySQL 或真实 DeepSeek API 的测试会自动 `SKIP`。
@@ -346,7 +346,7 @@ Instead of forcing you to rewrite your Agent onto a proprietary loop, AgentScope
 Run this command from the repository root. The default model and tools run locally without MySQL. See the [Eino guide](integrations/eino/docs/record-replay.md) for recording and replay.
 
 ```sh
-go run ./cmd/eino-demo -mode live
+go run ./examples/eino -mode live
 ```
 
 The product demo below uses sequential recording and v1 snapshots. The Eino demo uses SDK v2 snapshots. Replay each recording with the corresponding demo.
@@ -408,7 +408,7 @@ AgentScope/
 ├── agentscopetest/             # Strict replay, in-memory recording, and Go test assertions
 ├── cmd/agentscope/             # Query, inspect, export, diff, eval, and suite commands
 ├── examples/demo/                   # CLI entrypoint supporting live / record / replay modes
-├── cmd/eino-demo/              # Multi-turn streaming Graph demo
+├── examples/eino/              # Multi-turn streaming Graph demo
 ├── integrations/eino/          # Standalone module, docs and examples
 ├── experiments/eino-spike/            # Archived Eino experiments
 ├── diff/                       # Trace alignment, field comparison, and reports
@@ -506,8 +506,8 @@ go run ./examples/demo
 ### Unit Tests & Static Checks
 
 ```bash
-go vet ./... ./integrations/eino/... ./cmd/eino-demo/...
-go test -count=1 ./... ./integrations/eino/... ./cmd/eino-demo/...
+go vet ./... ./integrations/eino/... ./examples/eino/...
+go test -count=1 ./... ./integrations/eino/... ./examples/eino/...
 ```
 
 > Tests requiring `AGENTSCOPE_MYSQL_TEST_DSN` or `AGENTSCOPE_LIVE_E2E=1` automatically `SKIP` when those environment variables are unset.

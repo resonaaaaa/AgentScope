@@ -13,7 +13,7 @@ go run ./examples/tools
 go run ./examples/record-replay
 ```
 
-[基础示例](examples/basic/main.go) 演示如何替换已有 Graph 的模型节点。[完整示例](examples/record-replay/main.go) 会先录制三轮模型和四次工具调用，再从 SDK 快照恢复同一工作流并核对回答。要使用 DeepSeek、MySQL 或独立文件，请参阅[运行与回放](docs/record-replay.md)。
+[基础示例](examples/basic/main.go) 演示如何替换已有 Graph 的模型节点。[录制示例](examples/record-replay/main.go) 演示一次模型与工具调用的文件回放。[完整示例](../../examples/eino/main.go) 包含三轮模型和四次工具调用。要使用 DeepSeek、MySQL 或独立文件，请参阅[运行与回放](docs/record-replay.md)。
 
 ## 在其他 Go 项目中引用
 

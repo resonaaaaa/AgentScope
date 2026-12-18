@@ -7,7 +7,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	integration "github.com/resonaaaaa/AgentScope/integrations/eino"
-	"github.com/resonaaaaa/AgentScope/integrations/eino/examples/research"
+	"github.com/resonaaaaa/AgentScope/integrations/eino/examples/internal/sample"
 	"io"
 	"log"
 )
@@ -18,7 +18,7 @@ func main() {
 	}
 }
 func demo(ctx context.Context) (err error) {
-	adapter, err := integration.NewChatModel(research.Mock{}, integration.Config{Model: "mock"})
+	adapter, err := integration.NewChatModel(sample.Mock{}, integration.Config{Model: "mock"})
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func demo(ctx context.Context) (err error) {
 		err = errors.Join(err, run.Finish(ctx, outcome))
 	}()
 	ctx = integration.ContextWithModelInvocationKey(integration.ContextWithRun(ctx, run), "planner/1")
-	reader, err := adapter.Stream(ctx, []*schema.Message{schema.UserMessage(research.Question)})
+	reader, err := adapter.Stream(ctx, []*schema.Message{schema.UserMessage(sample.Question)})
 	if err != nil {
 		return err
 	}

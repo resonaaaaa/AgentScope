@@ -14,7 +14,7 @@ import (
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/joho/godotenv"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/integrations/eino/examples/research"
+	"github.com/resonaaaaa/AgentScope/examples/eino/internal/research"
 	"github.com/resonaaaaa/AgentScope/internal/storage/mysql"
 	"github.com/resonaaaaa/AgentScope/recording"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"

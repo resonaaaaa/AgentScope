@@ -2,24 +2,18 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
-	"os"
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/integrations/eino/examples/research"
+	"github.com/resonaaaaa/AgentScope/integrations/eino/examples/internal/sample"
 )
 
 func main() {
 	ctx := context.Background()
-	node, err := research.Tools()
+	_, answer, err := sample.Exchange(ctx, as.ScopeConfig{Mode: as.ModeLive}, "")
 	if err != nil {
 		log.Fatal(err)
 	}
-	agent, err := research.New(ctx, research.Mock{}, "mock", node)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if _, err = agent.Run(ctx, as.ScopeConfig{Mode: as.ModeLive}, "", research.Question, os.Stdout); err != nil {
-		log.Fatal(err)
-	}
+	fmt.Println(answer)
 }

@@ -1,6 +1,6 @@
 # 工具接入
 
-[工具实现](../examples/research/tools.go) 将原生 `search_language`、`calculate` 与 Registry 的 `search_ecosystem`、`compare_benchmark` 注册在同一节点。
+[工具实现](../../../examples/eino/internal/research/tools.go) 将原生 `search_language`、`calculate` 与 Registry 的 `search_ecosystem`、`compare_benchmark` 注册在同一节点。
 
 ```go
 registered, err := integration.ToolsFromRegistry(registry)

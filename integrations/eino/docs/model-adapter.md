@@ -19,6 +19,6 @@ if err != nil { return err }
 
 ## 同步与流式消费
 
-`Generate(ctx, messages)` 返回完整 Assistant Message。流式调用应读至 EOF，最后的元数据帧携带本次 Run 的来源引用。只截取首帧或工具参数增量会丢失引用。需要边读边显示时，可参考 [planner](../examples/research/graph.go) 将已读帧交给 `schema.ConcatMessages`。提前停止时关闭 reader，取消时等待 SDK 完成收尾。
+`Generate(ctx, messages)` 返回完整 Assistant Message。流式调用应读至 EOF，最后的元数据帧携带本次 Run 的来源引用。只截取首帧或工具参数增量会丢失引用。需要边读边显示时，可参考 [planner](../../../examples/eino/internal/research/graph.go) 将已读帧交给 `schema.ConcatMessages`。提前停止时关闭 reader，取消时等待 SDK 完成收尾。
 
 可用 `go run ./examples/streaming` 观察增量及来源标记。遇到读取、协议或记录错误应终止当前轮，保留已显示的文本用于诊断。

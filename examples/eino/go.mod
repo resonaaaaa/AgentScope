@@ -1,4 +1,4 @@
-module github.com/resonaaaaa/AgentScope/cmd/eino-demo
+module github.com/resonaaaaa/AgentScope/examples/eino
 
 go 1.27.0
 

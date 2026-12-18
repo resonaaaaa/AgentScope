@@ -150,20 +150,20 @@ go vet ./...
 根目录的 `./...` 不跨越独立模块。使用仓库的 go.work 执行联合检查。单独验证时进入相应模块目录再关闭工作区。
 
 ```sh
-go vet ./... ./integrations/eino/... ./cmd/eino-demo/...
-go test -count=1 ./... ./integrations/eino/... ./cmd/eino-demo/...
-go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./cmd/eino-demo/...
+go vet ./... ./integrations/eino/... ./examples/eino/...
+go test -count=1 ./... ./integrations/eino/... ./examples/eino/...
+go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./examples/eino/...
 ```
 
 | 入口 | 关注点 |
 |---|---|
 | [SDK 生命周期](../agentscope/runtime_test.go) 与 [调用测试](../agentscope/calls_test.go) | Scope、Run、操作收尾、事件顺序、流式调用及身份匹配 |
 | [Eino 共用 Graph](../integrations/eino/acceptance_test.go) | 不同 Run 重用键与工具 ID，逆序回放，检查真实调用次数 |
-| [Research Agent](../integrations/eino/examples/research/graph_test.go) | 三种模式、快照与遗漏消费检查 |
+| [Research Agent](../examples/eino/internal/research/graph_test.go) | 三种模式、快照与遗漏消费检查 |
 | [离线样本](../testdata/README.md) | 验证 v1 命令行报告、预期失败和路径解析 |
 | [预研归档](../experiments/eino-spike/README.md) | 升级框架时单独复核底层行为 |
 
-在 `integrations/eino` 和 `cmd/eino-demo` 分别执行 `GOWORK=off go test -count=1 ./...` 和 `GOWORK=off go vet ./...`。Race 需要支持竞态检测的工具链。PowerShell 在单独终端中设置 `$env:GOWORK = "off"` 后执行相同的 Go 命令，省略命令前的环境变量赋值。
+在 `integrations/eino` 和 `examples/eino` 分别执行 `GOWORK=off go test -count=1 ./...` 和 `GOWORK=off go vet ./...`。Race 需要支持竞态检测的工具链。PowerShell 在单独终端中设置 `$env:GOWORK = "off"` 后执行相同的 Go 命令，省略命令前的环境变量赋值。
 
 ## 4. 测试保证与非保证（Guarantees & Limitations）
 

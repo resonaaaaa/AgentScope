@@ -1,15 +1,15 @@
-// Export a complete record, then run the same graph without a provider.
+// Export a complete record, then run the same exchange without a provider.
 package main
 
 import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
-	"os"
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/integrations/eino/examples/research"
+	"github.com/resonaaaaa/AgentScope/integrations/eino/examples/internal/sample"
 	"github.com/resonaaaaa/AgentScope/recording"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
@@ -20,20 +20,12 @@ func main() {
 	}
 }
 func demo(ctx context.Context) error {
-	node, err := research.Tools()
-	if err != nil {
-		return err
-	}
-	agent, err := research.New(ctx, research.Mock{}, "mock", node)
-	if err != nil {
-		return err
-	}
 	store := new(recording.InMemoryRecorder).SDK()
-	original, err := agent.Run(ctx, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "", research.Question, os.Stdout)
+	id, original, err := sample.Exchange(ctx, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "")
 	if err != nil {
 		return err
 	}
-	events, err := store.Snapshot(ctx, original.RunID)
+	events, err := store.Snapshot(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -45,16 +37,13 @@ func demo(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	offline, err := research.New(ctx, nil, "mock", node)
+	_, replay, err := sample.Exchange(ctx, as.ScopeConfig{Mode: as.ModeReplay, SnapshotReader: history}, id)
 	if err != nil {
 		return err
 	}
-	replay, err := offline.Run(ctx, as.ScopeConfig{Mode: as.ModeReplay, SnapshotReader: history}, original.RunID, research.Question, os.Stdout)
-	if err != nil {
-		return err
-	}
-	if replay.Answer != original.Answer {
+	if replay != original {
 		return errors.New("different answer")
 	}
+	fmt.Println(replay)
 	return nil
 }
