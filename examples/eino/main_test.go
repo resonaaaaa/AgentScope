@@ -8,8 +8,8 @@ import (
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/examples/eino/internal/research"
-	"github.com/resonaaaaa/AgentScope/internal/storage/mysql"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	"github.com/resonaaaaa/AgentScope/storage/mysql"
 )
 
 func TestMySQLDemo(t *testing.T) {

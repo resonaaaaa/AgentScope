@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"database/sql"
+
 	"errors"
 	"flag"
 	"fmt"
@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/components/model"
-	_ "github.com/go-sql-driver/mysql"
+
 	"github.com/joho/godotenv"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/examples/eino/internal/research"
-	"github.com/resonaaaaa/AgentScope/internal/storage/mysql"
-	"github.com/resonaaaaa/AgentScope/recording"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
+	"github.com/resonaaaaa/AgentScope/storage/mysql"
 )
 
 func main() {
@@ -84,23 +84,18 @@ func run(ctx context.Context, mode as.Mode, name, file, source, store, question 
 	if mode == as.ModeRecord {
 		switch store {
 		case "memory":
-			mem := new(recording.InMemoryRecorder).SDK()
+			mem := memory.New()
 			cfg.Recorder, reader = mem, mem
 		case "mysql":
 			dsn := os.Getenv("AGENTSCOPE_MYSQL_DSN")
 			if dsn == "" {
 				return errors.New("missing AGENTSCOPE_MYSQL_DSN")
 			}
-			db, err := sql.Open("mysql", dsn)
+			sdk, err := mysql.Open(ctx, dsn)
 			if err != nil {
 				return err
 			}
-			defer db.Close()
-			rec, err := mysql.NewRecorder(db)
-			if err != nil {
-				return err
-			}
-			sdk := rec.SDK()
+			defer sdk.Close()
 			cfg.Recorder, reader = sdk, sdk
 		default:
 			return errors.New("unknown record store")

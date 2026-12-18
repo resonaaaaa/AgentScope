@@ -116,5 +116,7 @@ jobs:
           grep -q '^--- PASS: TestMySQLListRuns ' replay-test.log
           go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$' | tee cli-test.log
           grep -q '^--- PASS: TestMySQLCLI ' cli-test.log
+          go test -v -count=1 ./storage/mysql | tee public-test.log
+          grep -q '^--- PASS: TestMySQLPublic ' public-test.log
           (cd examples/eino && GOWORK=off go test -v -count=1 -run '^TestMySQLDemo$' ./...) | tee demo-test.log
           grep -q '^--- PASS: TestMySQLDemo ' demo-test.log

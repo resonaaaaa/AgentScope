@@ -13,9 +13,16 @@ import (
 	eino "github.com/resonaaaaa/AgentScope/integrations/eino"
 	"github.com/resonaaaaa/AgentScope/recording"
 	"github.com/resonaaaaa/AgentScope/regression"
+	"github.com/resonaaaaa/AgentScope/runquery"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
+	"github.com/resonaaaaa/AgentScope/storage/mysql"
+	"github.com/resonaaaaa/AgentScope/storage/query"
 )
 
 var (
+	_ as.Recorder                                                                   = (*mysql.Store)(nil)
+	_ as.SnapshotReader                                                             = (*mysql.Store)(nil)
+	_ runquery.RunFilter                                                            = query.RunFilter{}
 	_ func(recording.Snapshot) (inspect.Trace, error)                               = inspect.Build
 	_ func(diff.Input, diff.Input, diff.Options) (diff.DiffReport, error)           = diff.Compare
 	_ func(inspect.Trace, evaluate.RuleSet, ...string) (evaluate.EvalResult, error) = evaluate.Evaluate
@@ -25,7 +32,7 @@ var (
 
 func TestConsumer(t *testing.T) {
 	ctx := t.Context()
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	var id string
 	for _, mode := range []as.Mode{as.ModeRecord, as.ModeReplay} {
 		cfg := as.ScopeConfig{Mode: mode}
