@@ -26,6 +26,9 @@ func runEval(ctx context.Context, args []string, out io.Writer) (bool, error) {
 	if len(source) != 2 || strings.TrimSpace(*path) == "" {
 		return false, badArgs("eval requires (run ID | snapshot PATH) --rules PATH")
 	}
+	if sdkKind(source[0]) {
+		return evalSDK(ctx, source[0], source[1], *path, out, *asJSON)
+	}
 	src, err := parseSource("eval", source[0], source[1])
 	if err != nil {
 		return false, err

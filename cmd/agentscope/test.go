@@ -15,11 +15,18 @@ import (
 
 func runTest(ctx context.Context, args []string, out io.Writer) (int, error) {
 	fs := flagSet("test")
+	tracePath := fs.String("trace-suite", "", "versioned trace budget suite")
 	path := fs.String("suite", "", "JSON suite configuration")
 	asJSON := fs.Bool("json", false, "output JSON")
 	positional, err := parseFlags(fs, args)
 	if err != nil {
 		return 0, err
+	}
+	if *tracePath != "" {
+		if len(positional) != 0 || *path != "" {
+			return 0, badArgs("use one suite")
+		}
+		return runTraceSuite(ctx, *tracePath, out, *asJSON)
 	}
 	if len(positional) != 0 || strings.TrimSpace(*path) == "" {
 		return 0, badArgs("test requires --suite PATH")
