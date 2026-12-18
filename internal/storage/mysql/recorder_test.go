@@ -4,6 +4,7 @@
 package mysql
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -20,6 +21,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
 func TestMySQLRecorder(t *testing.T) {
@@ -101,6 +103,31 @@ func TestMySQLRecorder(t *testing.T) {
 			t.Fatalf("legacy snapshot changed after upgrade from %03d: %v, got %+v, want %+v", version, err, after, before)
 		}
 	}
+	t.Run("frozen SDK history", func(t *testing.T) {
+		data, err := os.ReadFile("../../../testdata/snapshots/v2-sync.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file struct{ Payload []agentscope.ExecutionEvent }
+		if err := json.Unmarshal(data, &file); err != nil {
+			t.Fatal(err)
+		}
+		store := r.SDK()
+		for _, e := range file.Payload {
+			if err := store.Append(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id := file.Payload[0].RunID
+		got, err := store.Snapshot(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := snapshotfile.WriteSDKSnapshot(&buf, got); err != nil || !bytes.Equal(buf.Bytes(), data) {
+			t.Fatalf("MySQL changed historical evidence: %v", err)
+		}
+	})
 	t.Run("SDK event and outcome", func(t *testing.T) {
 		store := r.SDK()
 		scope, err := agentscope.NewScope(agentscope.ScopeConfig{Mode: agentscope.ModeRecord, Recorder: store})
