@@ -1,0 +1,2 @@
+/testdata/**/*.json text eol=lf
+/migrations/*.sql text eol=lf
