@@ -243,6 +243,104 @@ func TestExecutionErrors(t *testing.T) {
 	}
 }
 
+func TestToolArgumentOwnership(t *testing.T) {
+	for _, origin := range []string{"model", "direct", "registry"} {
+		t.Run(origin, func(t *testing.T) {
+			ctx := t.Context()
+			args := []byte(`{"n":1}`)
+			executor := ToolExecutorFunc(func(_ context.Context, req ToolCallRequest) (ToolResult, error) {
+				if string(req.Arguments) != `{"n":1}` {
+					t.Fatalf("executor received changed arguments: %s", req.Arguments)
+				}
+				req.Arguments[5] = '3'
+				return ToolResult{Output: req.Arguments}, nil
+			})
+			if origin == "registry" {
+				registry := NewToolRegistry()
+				requireKind(t, registry.Register(ToolDefinition{Name: "f", Parameters: []byte("{}")}, executor), nil)
+				_, err := registry.Execute(ctx, ToolCallRequest{"f", args})
+				requireKind(t, err, nil)
+				if string(args) != `{"n":1}` {
+					t.Fatalf("executor mutated registry caller's arguments: %s", args)
+				}
+				return
+			}
+			scope, run := startTestRun(t, ctx, func(_ context.Context, event ExecutionEvent) error {
+				if event.Kind == EventToolCallStarted {
+					// The entry point must have isolated arguments before recording.
+					args[5] = '2'
+				}
+				return nil
+			})
+			if origin == "model" {
+				call := ToolCall{ID: "tool", Name: "f", Arguments: args}
+				_, ref, err := run.ModelCall(ctx, ModelRequest{}, ModelExecutorFunc(func(context.Context, ModelRequest) (ModelResponse, error) {
+					return ModelResponse{Message: Message{Role: RoleAssistant, ToolCalls: []ToolCall{call}}}, nil
+				}), ModelCallOptions{"model"})
+				requireKind(t, err, nil)
+				_, err = run.ExecuteTool(ctx, ref, call, executor)
+				requireKind(t, err, nil)
+			} else {
+				_, err := run.ExecuteToolDirect(ctx, "direct", ToolCallRequest{"f", args}, executor)
+				requireKind(t, err, nil)
+			}
+			if string(args) != `{"n":2}` {
+				t.Fatalf("executor mutated caller's arguments: %s", args)
+			}
+			requireKind(t, run.Finish(ctx, success), nil)
+			requireKind(t, scope.Close(), nil)
+		})
+	}
+}
+
+func TestToolResultOwnership(t *testing.T) {
+	ctx := t.Context()
+	var events eventSource
+	scope, run := startTestRun(t, ctx, func(_ context.Context, event ExecutionEvent) error {
+		events = append(events, event)
+		return nil
+	})
+	request := ToolCallRequest{"f", []byte("{}")}
+	output := []byte("42")
+	businessError := &ToolError{Code: "missing", Message: "missing key"}
+	result, err := run.ExecuteToolDirect(ctx, "output", request, ToolExecutorFunc(func(context.Context, ToolCallRequest) (ToolResult, error) {
+		return ToolResult{Output: output}, nil
+	}))
+	requireKind(t, err, nil)
+	failure, err := run.ExecuteToolDirect(ctx, "error", request, ToolExecutorFunc(func(context.Context, ToolCallRequest) (ToolResult, error) {
+		return ToolResult{Error: businessError}, nil
+	}))
+	requireKind(t, err, nil)
+	output[0] = '9'
+	businessError.Message = "changed"
+	if string(result.Result.Output) != "42" || failure.Result.Error.Message != "missing key" {
+		t.Fatal("execution results share executor-owned data")
+	}
+	requireKind(t, run.Finish(ctx, success), nil)
+	requireKind(t, scope.Close(), nil)
+
+	replay := replayTestRun(t, events)
+	result, err = replay.ExecuteToolDirect(ctx, "output", request, nil)
+	requireKind(t, err, nil)
+	failure, err = replay.ExecuteToolDirect(ctx, "error", request, nil)
+	requireKind(t, err, nil)
+	result.Result.Output[0] = '9'
+	failure.Result.Error.Message = "changed"
+	for id, call := range replay.history.calls {
+		switch id.Key {
+		case "output":
+			if string(call.end.Result.Output) != "42" {
+				t.Fatal("replay output mutation changed history")
+			}
+		case "error":
+			if call.end.Result.Error.Message != "missing key" {
+				t.Fatal("replay error mutation changed history")
+			}
+		}
+	}
+	requireKind(t, replay.Finish(ctx, success), nil)
+}
+
 func TestAssemblerAtomic(t *testing.T) {
 	for _, delta := range []ToolCallDelta{{ID: "other"}, {Name: "other"}, {Index: -1}} {
 		a := assembler{}

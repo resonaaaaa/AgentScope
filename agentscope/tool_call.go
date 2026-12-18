@@ -96,6 +96,7 @@ func (tr *ToolRegistry) Definitions() []ToolDefinition {
 	return defs
 }
 func (tr *ToolRegistry) Execute(ctx context.Context, c ToolCallRequest) (ToolResult, error) {
+	c.Arguments = slices.Clone(c.Arguments)
 	if ctx == nil || !objectJSON(c.Arguments) {
 		return ToolResult{}, ErrInvalidToolCall
 	}
@@ -121,7 +122,16 @@ func normalizeTool(v ToolResult, err error) (ToolResult, error) {
 	} else if !json.Valid(v.Output) {
 		return ToolResult{}, ErrInvalidToolResult
 	}
-	return v, nil
+	return copyToolResult(v), nil
+}
+
+func copyToolResult(v ToolResult) ToolResult {
+	v.Output = slices.Clone(v.Output)
+	if v.Error != nil {
+		toolError := *v.Error
+		v.Error = &toolError
+	}
+	return v
 }
 
 func matchesDeclaration(resp ModelResponse, id string, c ToolCallRequest) bool {
@@ -142,7 +152,7 @@ func (r *Run) ExecuteTool(ctx context.Context, ref ModelCallRef, call ToolCall, 
 	}
 	source, resp := record.source, record.response
 	r.mu.Unlock()
-	request := ToolCallRequest{call.Name, call.Arguments}
+	request := ToolCallRequest{call.Name, slices.Clone(call.Arguments)}
 	if !matchesDeclaration(resp, call.ID, request) {
 		return ToolExecutionResult{}, ErrToolCallMismatch
 	}
@@ -150,9 +160,10 @@ func (r *Run) ExecuteTool(ctx context.Context, ref ModelCallRef, call ToolCall, 
 }
 
 func (r *Run) ExecuteToolDirect(ctx context.Context, key ToolInvocationKey, call ToolCallRequest, exec ToolExecutor) (ToolExecutionResult, error) {
-	if strings.TrimSpace(string(key)) == "" {
+	if strings.TrimSpace(string(key)) == "" || strings.TrimSpace(string(key)) != string(key) {
 		return ToolExecutionResult{}, ErrInvalidToolCall
 	}
+	call.Arguments = slices.Clone(call.Arguments)
 	return r.execute(ctx, identity{Kind: "tool", Origin: ToolCallOriginDirect, Key: string(key)}, call, exec)
 }
 
@@ -167,7 +178,7 @@ func (r *Run) execute(ctx context.Context, id identity, call ToolCallRequest, ex
 	var result ToolResult
 	if op.history != nil {
 		if op.history.end.Result != nil {
-			result = *op.history.end.Result
+			result = copyToolResult(*op.history.end.Result)
 		}
 		err = op.history.end.Failure.restore()
 	} else {
