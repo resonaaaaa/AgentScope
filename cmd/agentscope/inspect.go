@@ -5,23 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"strings"
 
 	"github.com/resonaaaaa/AgentScope/inspect"
-	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
-
-func validID(id string) bool { return id != "" && strings.TrimSpace(id) == id && len(id) <= 255 }
-
-func loadSnapshotFile(ctx context.Context, path string) (snapshotfile.LoadedSnapshot, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return snapshotfile.LoadedSnapshot{}, err
-	}
-	defer file.Close()
-	return (snapshotfile.Loader{}).Load(ctx, file)
-}
 
 func runInspect(ctx context.Context, args []string, out io.Writer) error {
 	fs := flagSet("inspect")
@@ -39,28 +25,15 @@ func runInspect(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var source snapshotfile.LoadedSnapshot
-	switch positionals[0] {
-	case "snapshot":
-		source, err = loadSnapshotFile(ctx, positionals[1])
-		if err != nil {
-			return err
-		}
-	case "run":
-		if !validID(positionals[1]) {
-			return badArgs("invalid run ID")
-		}
-		store, closeDB, err := connect(ctx)
-		if err != nil {
-			return err
-		}
-		defer closeDB()
-		source.Snapshot, err = store.Snapshot(ctx, positionals[1])
-		if err != nil {
-			return err
-		}
-	default:
-		return badArgs("inspect source must be run or snapshot")
+	src, err := parseSource("inspect", positionals[0], positionals[1])
+	if err != nil {
+		return err
+	}
+	var inputs resolver
+	defer inputs.close()
+	source, err := inputs.load(ctx, src)
+	if err != nil {
+		return err
 	}
 	report, err := inspect.NewReport(source, options)
 	if err != nil {

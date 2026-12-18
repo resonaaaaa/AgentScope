@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	mysqlstorage "github.com/resonaaaaa/AgentScope/internal/storage/mysql"
 	"github.com/resonaaaaa/AgentScope/regression"
 )
 
@@ -38,33 +37,14 @@ func runTest(ctx context.Context, args []string, out io.Writer) (int, error) {
 		return 0, usageError{err}
 	}
 
-	var store *mysqlstorage.Recorder
-	var dbErr error
-	if suite.NeedsMySQL() {
-		var closeDB func()
-		store, closeDB, dbErr = connect(ctx)
-		var usage usageError
-		if errors.As(dbErr, &usage) {
-			return 0, dbErr
-		}
-		if closeDB != nil {
-			defer closeDB()
-		}
+	var inputs resolver
+	defer inputs.close()
+	var usage usageError
+	if err := inputs.open(ctx, suite.NeedsMySQL()); errors.As(err, &usage) {
+		return 0, err
 	}
-	resolve := func(ctx context.Context, source regression.Source) (regression.Resolution, error) {
-		if source.Kind == regression.RunSource {
-			if dbErr != nil {
-				return regression.Resolution{}, dbErr
-			}
-			snapshot, err := store.Snapshot(ctx, source.RunID)
-			return regression.Resolution{Snapshot: snapshot}, err
-		}
-		file := source.Path
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(filepath.Dir(*path), file)
-		}
-		loaded, err := loadSnapshotFile(ctx, file)
-		return regression.Resolution{Snapshot: loaded.Snapshot, Format: loaded.Format}, err
+	resolve := func(ctx context.Context, input regression.Source) (regression.Resolution, error) {
+		return inputs.suiteSource(ctx, filepath.Dir(*path), input)
 	}
 	result, err := suite.Run(ctx, resolve, credentials()...)
 	if err != nil {
