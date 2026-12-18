@@ -35,7 +35,7 @@ func parse(t *testing.T, data []byte) Suite {
 
 func load(t *testing.T, name string) Resolution {
 	t.Helper()
-	f, err := os.Open("../testdata/" + name + ".json")
+	f, err := os.Open("../testdata/diff/" + name + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}

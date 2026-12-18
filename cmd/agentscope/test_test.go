@@ -17,7 +17,7 @@ import (
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
-const suiteSample = "../../testdata/m24/suite.json"
+const suiteSample = "../../testdata/regression/suite.json"
 
 func snapshotSource(path string) string {
 	return fmt.Sprintf(`{"kind":"snapshot","path":%q}`, filepath.ToSlash(path))
@@ -71,7 +71,7 @@ func TestSuiteCLI(t *testing.T) {
 		t.Fatal(report)
 	}
 	base := snapshotSource(absolute(t, evalBaseline))
-	candidate := snapshotSource(absolute(t, "../../testdata/diff-candidate.json"))
+	candidate := snapshotSource(absolute(t, "../../testdata/diff/diff-candidate.json"))
 	passing := suiteWithCases(t, lookupRules, suiteCaseJSON("base", base, ""))
 	runSuiteReport(t, t.Context(), passing, 0)
 	loaded, err := loadSnapshotFile(t.Context(), evalBaseline)

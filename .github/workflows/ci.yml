@@ -23,16 +23,16 @@ jobs:
         run: |
           cli="$RUNNER_TEMP/agentscope-cli"
           go build -o "$cli" ./cmd/agentscope
-          "$cli" inspect snapshot testdata/snapshot-v1.json
-          "$cli" diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
-          "$cli" eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json
+          "$cli" inspect snapshot testdata/snapshots/snapshot-v1.json
+          "$cli" diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json --json
+          "$cli" eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-pass.json
           status=0
-          "$cli" eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-fail.json --json > "$RUNNER_TEMP/eval.json" || status=$?
+          "$cli" eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-fail.json --json > "$RUNNER_TEMP/eval.json" || status=$?
           test "$status" -eq 1
           grep -q 'insufficient_evidence' "$RUNNER_TEMP/eval.json"
           cd "$RUNNER_TEMP"
           status=0
-          "$cli" test --suite "$GITHUB_WORKSPACE/testdata/m24/suite.json" --json > suite.json || status=$?
+          "$cli" test --suite "$GITHUB_WORKSPACE/testdata/regression/suite.json" --json > suite.json || status=$?
           test "$status" -eq 1
           jq -e '[.cases[] | [.id, .status]] == [["complete-baseline","passed"],["candidate-lookup","failed"]]' suite.json
       - name: Build and test Eino independently

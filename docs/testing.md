@@ -84,7 +84,7 @@ M2 P1 的文件、脱敏、Trace 和离线 CLI 测试只需本地文件与内存
 
 ```bash
 go test -count=1 ./snapshotfile ./inspect ./replay ./cmd/agentscope
-go run ./cmd/agentscope inspect snapshot testdata/snapshot-v1.json --json
+go run ./cmd/agentscope inspect snapshot testdata/snapshots/snapshot-v1.json --json
 ```
 
 `TestMySQLListRuns` 检查查询索引、同时间戳翻页及微秒边界。`TestMySQLCLI` 验证列表、检查、两种导出、离线文件读取、两条数据库 Run 的 Diff 以及两种混合来源顺序。存储测试先用空库验证迁移及回滚。后两个测试只清理各自生成的 Run，可复用已迁移的专用测试库。CLI 日常查询使用 `AGENTSCOPE_MYSQL_DSN`，测试只由 `AGENTSCOPE_MYSQL_TEST_DSN` 启用。
@@ -95,7 +95,7 @@ M2 P2 的纯 Diff 和文件 CLI 用例可以离线运行。合成样本包含重
 
 ```bash
 go test -count=1 ./diff ./replay ./inspect ./snapshotfile ./cmd/agentscope
-go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
+go run ./cmd/agentscope diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json --json
 go test -count=1 ./...
 go vet ./...
 ```
@@ -120,7 +120,7 @@ go vet ./...
 | [离线 CLI](../cmd/agentscope/eval_test.go) | 保护凭证和业务值，拒绝诊断文件、摘要损坏和超限配置，核对文本与 JSON、退出码、stderr、短写和写入错误。 |
 | [MySQL CLI](../cmd/agentscope/mysql_test.go) | 保存带 `lookup` 的 Run，导出原始快照，对两种来源执行相同规则。要求 JSON 完全一致，违规指向 Step 下标 0、Sequence 2 和 `eval-call`。 |
 
-离线复现可运行 `go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json`。将文件换成 `eval-rules-fail.json` 后应得到 6 条通过和 1 条证据不足。集成验收使用上文独立测试库的 `TestMySQLCLI` 命令，缺少 `AGENTSCOPE_MYSQL_TEST_DSN` 时该项跳过，需单独记录。
+离线复现可运行 `go run ./cmd/agentscope eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-pass.json`。将文件换成 `evaluate/eval-rules-fail.json` 后应得到 6 条通过和 1 条证据不足。集成验收使用上文独立测试库的 `TestMySQLCLI` 命令，缺少 `AGENTSCOPE_MYSQL_TEST_DSN` 时该项跳过，需单独记录。
 
 ---
 

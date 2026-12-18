@@ -1928,7 +1928,7 @@ snapshotfile/v1_dto.go     — Run、Event、Model、Tool、Error 等私有 DTO 
 snapshotfile/v1_strict.go  — Envelope、DTO 与事件 Payload 的递归严格解析
 snapshotfile/protect.go — 凭证检查、JSONPath 规则、脱敏、截断及诊断元数据
 replay/file.go          — SnapshotLoader、OpenFileSession 与格式检查
-testdata/snapshot-v1.json — 可离线加载的合成 Replay Snapshot
+testdata/snapshots/snapshot-v1.json — 可离线加载的合成 Replay Snapshot
 ```
 
 # 第十层：Trace 检查层（`inspect/`）
@@ -2644,10 +2644,10 @@ Diff 先解析基线和候选四个位置参数，再为两侧选择读取路径
 来源、结构或预算错误会在开始写报告前返回，因此 stdout 中没有比较结果。已经开始输出后发生的 I/O 错误由写入方返回，调用方需要按退出码判断是否完整收到报告。 [文本与 JSON 输出](../../cmd/agentscope/diff.go) · [报告派生方法](../../diff/report.go) · [错误输出测试](../../cmd/agentscope/diff_test.go)
 
 ```bash
-go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --show-unchanged
+go run ./cmd/agentscope diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json --show-unchanged
 go run ./cmd/agentscope diff run baseline-run-id run candidate-run-id --json
-go run ./cmd/agentscope diff run baseline-run-id snapshot testdata/diff-candidate.json
-go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json run candidate-run-id
+go run ./cmd/agentscope diff run baseline-run-id snapshot testdata/diff/diff-candidate.json
+go run ./cmd/agentscope diff snapshot testdata/diff/diff-baseline.json run candidate-run-id
 ```
 
 ## eval 的来源装配与退出码（`cmd/agentscope/eval.go`）
@@ -2665,9 +2665,9 @@ func readConfig(path string) ([]byte, error)
 M2.4 将有界读取提取为 `readConfig`，由 `readRules` 和 `runTest` 共用。两条命令也共用 `writeReport`。缓冲 Writer 在底层把无错误的短写转换为 `io.ErrShortWrite`，包括大报告绕过缓冲直接写入的情形。写入或 Flush 失败返回 `3`。Eval 完整输出后才按 `Passed()` 返回 `0` 或 `1`。CI 应调用编译后的可执行文件获取原始退出码。 [退出码分发](../../cmd/agentscope/main.go) · [共用报告写入](../../cmd/agentscope/test.go) · [输出故障测试](../../cmd/agentscope/eval_test.go)
 
 ```bash
-agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json
-agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-fail.json --json
-agentscope eval run RUN_ID --rules testdata/eval-rules-fail.json --json
+agentscope eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-pass.json
+agentscope eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-fail.json --json
+agentscope eval run RUN_ID --rules testdata/evaluate/eval-rules-fail.json --json
 ```
 
 ## 包位置
@@ -2883,7 +2883,7 @@ func EvaluateCase(ctx context.Context, id string, candidate Resolution, rules *e
 
 `ParseSuite` 校验外层 JSON 和来源，再调用 `evaluate.ParseConfig`。CLI 在配置通过后才装配 MySQL Reader，纯文件 Suite 只读取本地数据。`EvaluateCase` 先评估候选，再按需读取基线。已完成评估后发生的比较故障会与评估明细一同返回。取消上下文后，尚未执行的 Case 按原顺序记录取消。 [Suite 配置](../../regression/config.go) · [评估入口](../../regression/trace.go) · [结果](../../regression/result.go)
 
-Suite 版本独立为 `1.0.0`。顶层只接受 `schema_version`、`rule_sets` 和 `cases`。规则集用 `id` 和 `config` 声明，后者以原始 JSON 字节交给 Evaluator，每组只编译一次。Case 用 `rule_set` 引用已声明的规则组，`candidate` 必填，`baseline` 可省略，显式 `null` 无效。来源只接受 `kind` 及其对应的 `run_id` 或 `path`。解析拒绝未知字段、重复对象键、重复 ID 和无效引用，输出错误可用 `errors.Is(err, regression.ErrInvalidSuite)` 识别。 [配置实现](../../regression/config.go) · [严格字段解析](../../regression/json.go) · [实际 Suite 样本](../../testdata/m24/suite.json)
+Suite 版本独立为 `1.0.0`。顶层只接受 `schema_version`、`rule_sets` 和 `cases`。规则集用 `id` 和 `config` 声明，后者以原始 JSON 字节交给 Evaluator，每组只编译一次。Case 用 `rule_set` 引用已声明的规则组，`candidate` 必填，`baseline` 可省略，显式 `null` 无效。来源只接受 `kind` 及其对应的 `run_id` 或 `path`。解析拒绝未知字段、重复对象键、重复 ID 和无效引用，输出错误可用 `errors.Is(err, regression.ErrInvalidSuite)` 识别。 [配置实现](../../regression/config.go) · [严格字段解析](../../regression/json.go) · [实际 Suite 样本](../../testdata/regression/suite.json)
 
 `Suite.Run` 要求已编译的非空 Suite、Context 和 Resolver。Case 按声明顺序执行，单案出错后仍保留其余结果。文件来源必须明确携带 `ReplaySnapshot` 格式。直接使用 `EvaluateCase` 时，空格式可表示内存或数据库快照，`rules == nil` 允许 Go Helper 只验证重放、录制或生成比较结果。CLI Suite 的每案均有规则组。
 
@@ -2929,7 +2929,7 @@ type RecordOptions struct {
 ## test 命令的数据源与报告
 
 ```bash
-agentscope test --suite testdata/m24/suite.json --json
+agentscope test --suite testdata/regression/suite.json --json
 ```
 
 `runTest` 只接受 `--suite` 和可选 `--json`。配置文件经与 Eval 共用的 `readConfig` 读取，上限 16 MiB。快照相对路径从 Suite 文件所在目录计算。`NeedsMySQL()` 同时检查候选和基线，存在数据库来源时只装配一个 Reader。缺失或无效 DSN 返回 `2`。连接失败时保留该错误供数据库 Case 使用，本地快照 Case 继续执行。

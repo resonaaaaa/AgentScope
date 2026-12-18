@@ -263,7 +263,7 @@ DEEPSEEK_MODEL=deepseek-chat go run ./cmd/demo -mode=replay -run-id=run-1a2b3c4d
 ```bash
 go run ./cmd/agentscope runs --status succeeded --limit 20 --json
 go run ./cmd/agentscope inspect run RUN_ID --json
-go run ./cmd/agentscope inspect snapshot testdata/snapshot-v1.json
+go run ./cmd/agentscope inspect snapshot testdata/snapshots/snapshot-v1.json
 go run ./cmd/agentscope export run RUN_ID --format replay
 go run ./cmd/agentscope export run RUN_ID --format diagnostic --max-text-bytes 1024
 ```
@@ -273,8 +273,8 @@ Replay Snapshot 保留原始业务数据，默认导出到 Git 忽略的 `.agent
 ## 10. 比较两条历史轨迹
 
 ```bash
-go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
-go run ./cmd/agentscope diff run BASELINE_ID snapshot testdata/diff-candidate.json
+go run ./cmd/agentscope diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json --json
+go run ./cmd/agentscope diff run BASELINE_ID snapshot testdata/diff/diff-candidate.json
 ```
 
 两侧各自选择 Run 或原始快照。样本重现了工具参数变化及候选录制中断，报告给出首个已确认的执行分歧和观测缺口。比较成功时退出码为 `0`，即使发现差异。文本默认折叠未变化的步骤，`--show-unchanged` 可以展开，JSON 始终保留完整对齐。
@@ -284,13 +284,13 @@ go run ./cmd/agentscope diff run BASELINE_ID snapshot testdata/diff-candidate.js
 `eval` 从原始 Replay Snapshot 或 MySQL 读取一次 Run，按配置顺序检查全部规则。离线示例只读取仓库中的合成数据，无需模型密钥和数据库。
 
 ```bash
-go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json
-go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-fail.json --json
+go run ./cmd/agentscope eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-pass.json
+go run ./cmd/agentscope eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-fail.json --json
 ```
 
 第一组 6 条规则全部通过。第二组增加了总用量上限 100 Tokens。基线只报告了 12 Tokens，第 4 步缺少 Usage，因此无法确认整次运行在预算内。报告会给出 `insufficient_evidence` 和原始事件序号 8。已有证据确认违规时，原因是 `assertion_failed`。
 
-数据库入口为 `agentscope eval run RUN_ID --rules rules.json`，使用 `AGENTSCOPE_MYSQL_DSN`。规则文件的版本为 `1.0.0`，支持 Run 结果、工具调用和用量预算共 12 种规则。参数见[第 9.8 节](docs/design/M2设计草案.md)和[配置样本](testdata/eval-rules-fail.json)。Diagnostic Export 可能已脱敏或截断，只能用于检查。
+数据库入口为 `agentscope eval run RUN_ID --rules rules.json`，使用 `AGENTSCOPE_MYSQL_DSN`。规则文件的版本为 `1.0.0`，支持 Run 结果、工具调用和用量预算共 12 种规则。参数见[第 9.8 节](docs/design/M2设计草案.md)和[配置样本](testdata/evaluate/eval-rules-fail.json)。Diagnostic Export 可能已脱敏或截断，只能用于检查。
 
 在 CI 中直接调用 `go build -o agentscope-cli.exe ./cmd/agentscope` 生成的程序，以保留原始退出码。`0` 表示全部通过，`1` 表示已有完整报告且至少一条规则未通过，`2` 表示参数或配置有误，`3` 表示读取、执行或报告写入失败。
 
@@ -300,10 +300,10 @@ go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testda
 
 ```bash
 go build -o agentscope-cli.exe ./cmd/agentscope
-./agentscope-cli.exe test --suite testdata/m24/suite.json --json
+./agentscope-cli.exe test --suite testdata/regression/suite.json --json
 ```
 
-Windows PowerShell 使用 `.\agentscope-cli.exe`。样本包含两个 Case，基线通过，候选在 Sequence 4 的实际工具入参检查失败，退出码为 `1`。将配置复制到同一目录并只保留 `complete-baseline`，可以验证退出码 `0`。 [Suite 样本](testdata/m24/suite.json)
+Windows PowerShell 使用 `.\agentscope-cli.exe`。样本包含两个 Case，基线通过，候选在 Sequence 4 的实际工具入参检查失败，退出码为 `1`。将配置复制到同一目录并只保留 `complete-baseline`，可以验证退出码 `0`。 [Suite 样本](testdata/regression/suite.json)
 
 Suite 使用独立的 `schema_version: "1.0.0"`。每个 Case 通过 `rule_set` 引用 `rule_sets` 中的一份版本化 Eval 配置。`candidate` 与可选的 `baseline` 各自选择数据库 Run 或 Replay Snapshot。快照相对路径以 Suite 文件所在目录为准。CLI 按顺序检查所有 Case。候选已经生成评估结果时，即使基线读取或比较失败，报告也会保留该结果。可选 Diff 的差异用于定位原因，规则决定业务结论。
 
@@ -587,7 +587,7 @@ go run ./cmd/agentscope runs --agent-type demo-agent --status succeeded --limit 
 go run ./cmd/agentscope inspect run RUN_ID --json
 go run ./cmd/agentscope export run RUN_ID --format replay
 go run ./cmd/agentscope export run RUN_ID --format diagnostic --max-text-bytes 1024
-go run ./cmd/agentscope inspect snapshot testdata/snapshot-v1.json
+go run ./cmd/agentscope inspect snapshot testdata/snapshots/snapshot-v1.json
 ```
 
 `runs` sorts by start time and ID. Use the same filters on subsequent pages. `--from` and `--to` accept RFC3339 timestamps and form an inclusive lower and exclusive upper bound. A cursor marks a position across queries. The data can change between pages.
@@ -601,10 +601,10 @@ Diagnostic exports and Inspect output protect recognizable credentials and trunc
 ## 10. Compare Recorded Traces
 
 ```bash
-go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json
-go run ./cmd/agentscope diff snapshot testdata/diff-baseline.json snapshot testdata/diff-candidate.json --json
+go run ./cmd/agentscope diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json
+go run ./cmd/agentscope diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json --json
 go run ./cmd/agentscope diff run baseline-run-id run candidate-run-id
-go run ./cmd/agentscope diff run baseline-run-id snapshot testdata/diff-candidate.json --show-unchanged
+go run ./cmd/agentscope diff run baseline-run-id snapshot testdata/diff/diff-candidate.json --show-unchanged
 ```
 
 The synthetic files exercise repeated `lookup` calls and a candidate recording that stopped during the second call. The completed call can be compared, the pending call remains visible, and the unobserved candidate tail is reported as a recording gap. File-to-file comparison runs offline. A `run` source uses `AGENTSCOPE_MYSQL_DSN`, and the two source types can be mixed in either order.
@@ -616,12 +616,12 @@ Diff compares two recorded histories in memory. Replay matches incoming calls ag
 ## 11. Evaluate a Recorded Trace
 
 ```bash
-go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-pass.json
-go run ./cmd/agentscope eval snapshot testdata/diff-baseline.json --rules testdata/eval-rules-fail.json --json
+go run ./cmd/agentscope eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-pass.json
+go run ./cmd/agentscope eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-fail.json --json
 go run ./cmd/agentscope eval run RUN_ID --rules rules.json
 ```
 
-The first six rules pass offline. The seventh rule in the [second file](testdata/eval-rules-fail.json) caps total tokens at 100. The first call reported 12 tokens, but Step 4 omitted usage. The report identifies that gap at Sequence 8 as `insufficient_evidence`. A proven violation yields `assertion_failed`. Both outcomes fail the rule. Every rule runs in declaration order.
+The first six rules pass offline. The seventh rule in the [second file](testdata/evaluate/eval-rules-fail.json) caps total tokens at 100. The first call reported 12 tokens, but Step 4 omitted usage. The report identifies that gap at Sequence 8 as `insufficient_evidence`. A proven violation yields `assertion_failed`. Both outcomes fail the rule. Every rule runs in declaration order.
 
 Use original Replay Snapshots for file evaluation. Diagnostic Exports are rejected because redaction can change the evidence. The database source uses `AGENTSCOPE_MYSQL_DSN`. Neither source runs the agent. For CI, invoke the compiled binary directly to preserve exit codes. All rules passing returns `0`, a completed report with failed rules returns `1`, invalid arguments or configuration return `2`, and input, execution or output errors return `3`.
 
@@ -629,10 +629,10 @@ Use original Replay Snapshots for file evaluation. Diagnostic Exports are reject
 
 ```bash
 go build -o agentscope-cli.exe ./cmd/agentscope
-./agentscope-cli.exe test --suite testdata/m24/suite.json --json
+./agentscope-cli.exe test --suite testdata/regression/suite.json --json
 ```
 
-On Windows PowerShell, use `.\agentscope-cli.exe`. The sample passes its baseline case and fails the candidate's tool argument rule at Sequence 4, so the command exits with `1`. Copy the configuration into the same directory and keep only `complete-baseline` to verify exit code `0`. [Sample suite](testdata/m24/suite.json)
+On Windows PowerShell, use `.\agentscope-cli.exe`. The sample passes its baseline case and fails the candidate's tool argument rule at Sequence 4, so the command exits with `1`. Copy the configuration into the same directory and keep only `complete-baseline` to verify exit code `0`. [Sample suite](testdata/regression/suite.json)
 
 The suite has its own `schema_version: "1.0.0"`. Each case uses `rule_set` to reference a versioned Eval configuration in `rule_sets`. The required `candidate` and optional `baseline` can each be a stored Run or an original Replay Snapshot. Resolve relative snapshot paths from the suite file's directory. The CLI runs cases in declaration order and retains the candidate evaluation if a later baseline read or comparison fails. The optional Diff gives diagnostic context, and rules determine whether the candidate passes.
 

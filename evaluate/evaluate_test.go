@@ -19,7 +19,11 @@ import (
 
 func sample(t *testing.T, name string) inspect.Trace {
 	t.Helper()
-	file, err := os.Open("../testdata/" + name + ".json")
+	dir := "diff"
+	if name == "snapshot-v1" {
+		dir = "snapshots"
+	}
+	file, err := os.Open("../testdata/" + dir + "/" + name + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -81,7 +81,7 @@ func TestIntegrityVector(t *testing.T) {
 }
 
 func TestLoadVersionOneSample(t *testing.T) {
-	file, err := os.Open("../testdata/snapshot-v1.json")
+	file, err := os.Open("../testdata/snapshots/snapshot-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}

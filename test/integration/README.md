@@ -24,7 +24,7 @@ go test -v -count=1 ./test/integration -run '^TestLiveDeepSeekRecordReplay$'
 
 ## M2.4 回归测试
 
-默认测试通过本地 TLS Provider 和内存 Recorder 验证基线、候选及修复后的候选。从临时目录导出的快照再交给编译后的 CLI，检查规则结果与 Sequence 一致。严格离线重放使用仓库中的 [replay-stock.json](../../testdata/m24/replay-stock.json)。
+默认测试通过本地 TLS Provider 和内存 Recorder 验证基线、候选及修复后的候选。从临时目录导出的快照再交给编译后的 CLI，检查规则结果与 Sequence 一致。严格离线重放使用仓库中的 [replay-stock.json](../../testdata/regression/replay-stock.json)。
 
 ```bash
 go test -v -count=1 ./agentscopetest -run '^TestStrictReplay$'
@@ -51,7 +51,7 @@ import (
 )
 
 func TestStockReplayExample(t *testing.T) {
-    file, err := os.Open("../testdata/m24/replay-stock.json")
+    file, err := os.Open("../testdata/regression/replay-stock.json")
     if err != nil {
         t.Fatal(err)
     }

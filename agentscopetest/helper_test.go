@@ -54,7 +54,7 @@ func compileRules(t *testing.T, rules string) *evaluate.RuleSet {
 }
 
 func TestStrictReplay(t *testing.T) {
-	data, err := os.ReadFile("../testdata/m24/replay-stock.json")
+	data, err := os.ReadFile("../testdata/regression/replay-stock.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func assertReplay(t *testing.T, r regression.CaseResult, err error, status regre
 }
 
 func TestReplayGuardsAndRejectedSources(t *testing.T) {
-	data, err := os.ReadFile("../testdata/m24/replay-stock.json")
+	data, err := os.ReadFile("../testdata/regression/replay-stock.json")
 	if err != nil {
 		t.Fatal(err)
 	}
