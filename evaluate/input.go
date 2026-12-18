@@ -7,8 +7,8 @@ import (
 
 	"github.com/resonaaaaa/AgentScope/inspect"
 	"github.com/resonaaaaa/AgentScope/internal/jsonvalue"
+	"github.com/resonaaaaa/AgentScope/internal/protection"
 	"github.com/resonaaaaa/AgentScope/recording"
-	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
 var ErrInvalidTrace = errors.New("invalid evaluation trace")
@@ -73,7 +73,7 @@ func addUsage(sum *int64, amount int) bool {
 }
 
 func (f *facts) display(s string) string {
-	return snapshotfile.DisplayText(s, f.credentials...)
+	return protection.DisplayText(s, f.credentials...)
 }
 
 func (f *facts) stepLocation(index int, path string) Location {

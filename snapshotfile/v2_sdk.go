@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/resonaaaaa/AgentScope/internal/protection"
 	"io"
 	"slices"
 	"strings"
@@ -47,7 +48,7 @@ func WriteSDKSnapshot(dst io.Writer, events []agentscope.ExecutionEvent, credent
 	check := func(raw []byte) error {
 		d := json.NewDecoder(bytes.NewReader(raw))
 		d.UseNumber()
-		found, err := containsCredentials(d, "", credentials)
+		found, err := protection.ContainsCredentials(d, "", credentials)
 		if found {
 			return ErrCredentials
 		}
@@ -94,7 +95,7 @@ func WriteSDKSnapshot(dst io.Writer, events []agentscope.ExecutionEvent, credent
 		}
 	}
 	for _, b := range parts {
-		if sensitive(b.String(), credentials) {
+		if protection.Sensitive(b.String(), credentials) {
 			return ErrCredentials
 		}
 		if raw := []byte(b.String()); json.Valid(raw) {

@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/resonaaaaa/AgentScope/internal/protection"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/resonaaaaa/AgentScope/recording"
@@ -74,7 +76,7 @@ func runList(ctx context.Context, args []string, out io.Writer) error {
 func printRunPage(out io.Writer, page runquery.RunPage, asJSON bool, secrets []string) error {
 	next := ""
 	if data := page.NextCursor; data != nil {
-		if snapshotfile.ProtectText(data.ID, secrets...) != data.ID {
+		if protection.ProtectText(data.ID, secrets...) != data.ID {
 			return snapshotfile.ErrCredentials
 		}
 		encoded, err := json.Marshal(data)
@@ -83,11 +85,12 @@ func printRunPage(out io.Writer, page runquery.RunPage, asJSON bool, secrets []s
 		}
 		next = base64.RawURLEncoding.EncodeToString(encoded)
 	}
+	page.Runs = slices.Clone(page.Runs)
 	for i := range page.Runs {
 		run := &page.Runs[i]
-		run.ID = snapshotfile.ProtectText(run.ID, secrets...)
-		run.AgentType = snapshotfile.ProtectText(run.AgentType, secrets...)
-		run.AgentVersion = snapshotfile.ProtectText(run.AgentVersion, secrets...)
+		run.ID = protection.ProtectText(run.ID, secrets...)
+		run.AgentType = protection.ProtectText(run.AgentType, secrets...)
+		run.AgentVersion = protection.ProtectText(run.AgentVersion, secrets...)
 	}
 	if asJSON {
 		return json.NewEncoder(out).Encode(struct {

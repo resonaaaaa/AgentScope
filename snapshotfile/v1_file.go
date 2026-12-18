@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/resonaaaaa/AgentScope/internal/protection"
 	"io"
 	"unicode/utf8"
 
@@ -152,7 +153,7 @@ func WriteReplaySnapshot(dst io.Writer, snapshot recording.Snapshot, credentials
 	}
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()
-	found, err := containsCredentials(decoder, "", credentials)
+	found, err := protection.ContainsCredentials(decoder, "", credentials)
 	if err != nil {
 		return err
 	}

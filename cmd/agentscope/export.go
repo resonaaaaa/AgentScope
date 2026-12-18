@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/resonaaaaa/AgentScope/internal/protection"
 	"io"
 	"os"
 	"path/filepath"
@@ -70,7 +71,7 @@ func runExport(ctx context.Context, args []string, out io.Writer) error {
 		}
 		id := snapshot.Run.ID
 		if strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != "" || len(id) > 100 ||
-			snapshotfile.ProtectText(id, secrets...) != id {
+			protection.ProtectText(id, secrets...) != id {
 			sum := sha256.Sum256([]byte(id))
 			id = hex.EncodeToString(sum[:])
 		}
@@ -84,7 +85,7 @@ func runExport(ctx context.Context, args []string, out io.Writer) error {
 	}); err != nil {
 		return err
 	}
-	safePath := snapshotfile.ProtectText(path, secrets...)
+	safePath := protection.ProtectText(path, secrets...)
 	if *asJSON {
 		return json.NewEncoder(out).Encode(struct {
 			Format snapshotfile.Format `json:"format"`
