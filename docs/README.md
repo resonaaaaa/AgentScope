@@ -2,6 +2,8 @@
 
 [现行架构](architecture/README.md) · [命令指南](guides/README.md) · [实现参考](reference/README.md)
 
+[原生 Go 快速开始](../examples/custom-agent/) · [公共 API](reference/public-api.md) · [M3 验收与发布说明](acceptance/M3验收报告.md)
+
 ## 按使用场景选择入口
 
 | 任务 | 入口与运行条件 |

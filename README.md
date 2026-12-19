@@ -8,6 +8,12 @@
 
 <a id="中文文档"></a>
 
+## Go SDK 快速开始
+
+用 Go 1.27 执行 `go run ./examples/custom-agent -record baseline.json`，然后执行 `go run ./examples/custom-agent -replay baseline.json -reverse`。两次回答均为 `1,4`，第二次的模型和工具执行次数均为零。使用尚不存在的文件名，默认无需外部服务。
+
+[接入自有客户端](examples/custom-agent/) · [公共 API 和版本](docs/reference/public-api.md) · [M3 验收报告](docs/acceptance/M3验收报告.md)
+
 ## 1. AgentScope 是什么
 
 AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试平台，工作流涵盖 **Record → Replay → Inspect → Diff → Evaluate → Regression**。

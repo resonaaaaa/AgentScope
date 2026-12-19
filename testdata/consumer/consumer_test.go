@@ -38,6 +38,9 @@ var (
 )
 
 func TestConsumer(t *testing.T) {
+	if newdiff.ErrInvalidTrace != diff.ErrInvalidTrace || neweval.ErrInvalidRules != evaluate.ErrInvalidRules {
+		t.Fatal("legacy error identity changed")
+	}
 	ctx := t.Context()
 	store := memory.New()
 	var id string

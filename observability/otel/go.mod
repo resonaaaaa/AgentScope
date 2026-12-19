@@ -3,7 +3,7 @@ module github.com/resonaaaaa/AgentScope/observability/otel
 go 1.27.0
 
 require (
-	github.com/resonaaaaa/AgentScope v0.0.0
+	github.com/resonaaaaa/AgentScope v0.3.0-rc.1
 	go.opentelemetry.io/otel v1.44.0
 	go.opentelemetry.io/otel/metric v1.44.0
 	go.opentelemetry.io/otel/sdk v1.44.0

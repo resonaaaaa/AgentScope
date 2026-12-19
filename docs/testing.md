@@ -4,6 +4,10 @@
 
 ---
 
+## M3 交付验收
+
+在 Linux 干净检出根目录执行 `bash testdata/consumer/check.sh`，覆盖独立模块构建、依赖、vet、非缓存与竞态测试、联合工作区和 CLI 新样本。执行 `bash testdata/consumer/verify.sh` 验证仓库外四种依赖组合，先使用源码替换，再使用本地候选代理和独立模块缓存。需要预备第三方依赖或可达的 Go 代理。MySQL 测试仅在独立空库中按 CI 顺序执行，真实 DeepSeek 调用独立启用。见 [M3 验收报告](acceptance/M3验收报告.md)。
+
 ## 1. 测试层次（Test Layers）
 
 | 层次 | 测试对象 | 主要目的 | CI 执行方式 |

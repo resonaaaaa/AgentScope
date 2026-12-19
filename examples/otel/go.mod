@@ -4,9 +4,9 @@ go 1.27.0
 
 require (
 	github.com/cloudwego/eino v0.9.24
-	github.com/resonaaaaa/AgentScope v0.0.0
-	github.com/resonaaaaa/AgentScope/integrations/eino v0.0.0
-	github.com/resonaaaaa/AgentScope/observability/otel v0.0.0
+	github.com/resonaaaaa/AgentScope v0.3.0-rc.1
+	github.com/resonaaaaa/AgentScope/integrations/eino v0.3.0-rc.1
+	github.com/resonaaaaa/AgentScope/observability/otel v0.3.0-rc.1
 	go.opentelemetry.io/otel v1.44.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.44.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.44.0

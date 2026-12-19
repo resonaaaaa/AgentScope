@@ -6,8 +6,8 @@ require (
 	github.com/cloudwego/eino v0.9.24
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/joho/godotenv v1.5.1
-	github.com/resonaaaaa/AgentScope v0.0.0
-	github.com/resonaaaaa/AgentScope/integrations/eino v0.0.0
+	github.com/resonaaaaa/AgentScope v0.3.0-rc.1
+	github.com/resonaaaaa/AgentScope/integrations/eino v0.3.0-rc.1
 )
 
 require (

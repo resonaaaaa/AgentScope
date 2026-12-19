@@ -1,6 +1,6 @@
 # AgentScope 核心类型与实现参考
 
-**2026-12-19 参考入口**　十四层结构和锚点保留。新增的只读事件、Trace、公共存储和分析入口见[实现参考](../reference/README.md)。
+**2026-12-20 参考入口**　新项目先读 [SDK 公共契约](../reference/public-api.md)。　十四层结构和锚点保留。新增的只读事件、Trace、公共存储和分析入口见[实现参考](../reference/README.md)。
 
 AgentScope 按模型和工具的调用边界记录执行过程。一次 Run 先由 Agent 组织请求，经过组装层选定的 Provider 或替代实现。录制模式把每次调用的起止事件与 Run 结果写入存储。M3 SDK 按调用身份重放。原有的 Replay 依照事件序列验证当前执行，Inspect 将事件合成可查看的 Step，Diff 比较两份 Trace，Evaluator 对单条 Trace 执行规则并定位违规或证据缺口。
 
@@ -11,7 +11,7 @@ AgentScope 按模型和工具的调用边界记录执行过程。一次 Run 先�
 | 使用场景 | 执行与重放 | 事件和持久化 | 下游入口 |
 | --- | --- | --- | --- |
 | 既有 Demo 与 M2 回归 | `Model.Generate`、`LegacyToolRegistry`、`replay.Session` 顺序游标 | `recording.Snapshot`，原两张表与 1.0.0 文件 | Inspect、Diff、Eval、Suite、`agentscopetest` |
-| M3 SDK | `Scope.StartRun`、Run 方法、每个 Run 独立的身份索引 | `[]agentscope.ExecutionEvent`，`.SDK()` 存储与 2.0.0 文件 | `ModeReplay` 按身份消费并发调用和流式增量 |
+| M3 SDK | `Scope.StartRun`、Run 方法、每个 Run 独立的身份索引 | `[]agentscope.ExecutionEvent`，`storage/memory`、`storage/mysql` 与 2.0.0 文件 | `ModeReplay` 按身份消费并发调用和流式增量 |
 
 第八至十四层仍记录 M2 的实际入口。M3 已提供 [Eino 集成](../../integrations/eino/README.md)、[离线轨迹分析](../../trace/) 和 [OpenTelemetry 接入](../../observability/otel/README.md)。[M3 架构指导](M3架构指导.md) · [M3 设计草案](M3设计草案.md)
 
