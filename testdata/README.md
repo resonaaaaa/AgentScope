@@ -21,4 +21,4 @@ go build -o agentscope-cli.exe ./cmd/agentscope
 
 Suite 中的 `../diff/diff-baseline.json` 和 `../diff/diff-candidate.json` 相对 Suite 所在目录解析。从其他工作目录调用时可传入 Suite 的绝对路径。另有独立的 [M2.4 库存回放样本](regression/replay-stock.json)，该 Suite 未引用它。
 
-保留历史快照的原始字节和摘要。需要 v2 样本时，按 [Eino 录制说明](../integrations/eino/docs/record-replay.md) 用本地模型生成临时快照。不要将含凭据或真实业务内容的文件提交到样本目录。
+保留历史快照的原始字节和摘要。snapshots 目录固定了 v1 诊断和 v2 同步、交错、流失败与残缺文件。校验见 [SHA-256 清单](compatibility.sha256)，新旧混合回归见 [trace-suite](regression/trace-suite.json)。需要新 v2 样本时，按 [Eino 录制说明](../integrations/eino/docs/record-replay.md) 用本地模型生成临时快照。不要将含凭据或真实业务内容的文件提交到样本目录。

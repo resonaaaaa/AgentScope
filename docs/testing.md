@@ -184,6 +184,12 @@ go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./examples/ei
 
 ---
 
+## 深化重构验收
+
+按[模块清单](architecture/README.md)逐个进入目录，以 GOWORK=off 执行 go build ./...、go vet ./...、go test -count=1 ./...，并在支持 CGO 的环境执行 go test -race -count=1 -timeout 240s ./...。根目录 ./... 不包含嵌套模块。Spike 只有测试文件，无需指定可执行文件名。独立 Demo 可指定临时目录保存构建产物。
+
+新增用例校验[固定文件清单](../testdata/compatibility.sha256)、CLI 输出字节、保护副本、协议损坏和新旧路径混用。TestMySQLCLI 在两张表写入相同 ID，分别按 run 与 sdk-run 查询。TestMySQLPublic 覆盖自建及借用连接池、重复关闭、并发幂等和取消。仅使用独立测试库，先执行要求空库的 TestMySQLRecorder。真实模型仍需单独启用。
+
 ## 5. CI 测试策略
 
 当前 GitHub Actions 工作流（[.github/workflows/ci.yml](../.github/workflows/ci.yml)）在 `push` 与 `pull_request` 时触发以下两个并行 Job：
@@ -191,11 +197,12 @@ go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./examples/ei
 1. **`unit` Job**
    - 运行环境：`ubuntu-latest`，使用 `go.mod` 指定的 Go 版本。
    - 关闭工作区分别测试根模块、Eino 集成和独立 Demo，构建集成模块并运行四个示例。编译 CLI 校验离线样本，从临时目录传入 Suite 绝对路径，检查两条 Case 的状态与退出码。
+   - 在仓库外临时模块使用本地 replace 编译消费用例，验证 SDK、存储、Trace、分析和 Eino。此项不能证明发布版本可下载。
    - 根模块、Eino 集成和独立 Demo 分别执行 Vet，再在临时工作区联合执行 Vet、普通测试和 Race 检测。预研模块 `experiments/eino-spike` 在工作区外单独执行 Vet 和 Race 检测。
 2. **`mysql-integration` Job**
    - 服务容器：`mysql:8.0`（端口 `3306`，库 `agentscope_integration`，配健康检查）。
    - 环境变量：`AGENTSCOPE_MYSQL_TEST_DSN=agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration`。
-   - 依次执行 MySQL 存储、录制重放与 Run 列表、CLI 集成及独立 Demo 的 TestMySQLDemo。每组都检查目标测试的 PASS 行，防止跳过测试或未匹配到测试时误报成功。
+   - 依次执行 MySQL 存储、录制重放与 Run 列表、CLI 集成、公共存储 TestMySQLPublic 及独立 Demo 的 TestMySQLDemo。每组都检查目标测试的 PASS 行，防止跳过测试或未匹配到测试时误报成功。
 
 > [!NOTE]
 > 真实模型测试单独门控。常规 CI 的示例使用本地模型。

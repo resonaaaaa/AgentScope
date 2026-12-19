@@ -85,6 +85,27 @@ func TestMySQLCLI(t *testing.T) {
 		}
 		return out.String()
 	}
+	// The same ID in both tables must never trigger fallback to another protocol.
+	sdk := store.SDK()
+	t.Cleanup(func() {
+		for _, q := range []string{"DELETE FROM sdk_events WHERE run_id=?", "DELETE FROM sdk_runs WHERE run_id=?"} {
+			if _, err := cleanup.ExecContext(context.Background(), q, id); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	for i, payload := range []string{`{"ReplaySourceRunID":"","Metadata":null}`, `{"Status":"succeeded","Error":null}`} {
+		kind := agentscope.EventRunStarted
+		if i == 1 {
+			kind = agentscope.EventRunFinished
+		}
+		if err := sdk.Append(ctx, agentscope.ExecutionEvent{RunID: id, EventID: id + kind, Sequence: uint64(i + 1), At: time.Now().UTC(), Kind: kind, Payload: []byte(payload)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := execute("inspect", "sdk-run", id, "--json"); !strings.Contains(got, `"Version":2`) || strings.Contains(got, "saved answer") {
+		t.Fatal(got)
+	}
 	if got := execute("runs", "--agent-type", id, "--json"); !strings.Contains(got, id) {
 		t.Fatal("saved run not listed")
 	}

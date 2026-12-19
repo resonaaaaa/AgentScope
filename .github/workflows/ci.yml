@@ -30,7 +30,14 @@ jobs:
           "$cli" eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-fail.json --json > "$RUNNER_TEMP/eval.json" || status=$?
           test "$status" -eq 1
           grep -q 'insufficient_evidence' "$RUNNER_TEMP/eval.json"
+          "$cli" inspect sdk-snapshot testdata/snapshots/v2-failed.json --json
+          "$cli" diff sdk-snapshot testdata/snapshots/v2-sync.json sdk-snapshot testdata/snapshots/v2-sync.json --json
+          "$cli" eval sdk-snapshot testdata/snapshots/v2-sync.json --rules testdata/evaluate/sdk-budget.json
           cd "$RUNNER_TEMP"
+          status=0
+          "$cli" test --trace-suite "$GITHUB_WORKSPACE/testdata/regression/trace-suite.json" --json > trace-suite.json || status=$?
+          test "$status" -eq 1
+          jq -e '[.[].Status] == ["passed","failed","insufficient_evidence"]' trace-suite.json
           status=0
           "$cli" test --suite "$GITHUB_WORKSPACE/testdata/regression/suite.json" --json > suite.json || status=$?
           test "$status" -eq 1

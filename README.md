@@ -20,6 +20,8 @@ AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试�
 
 `examples/demo` 演示现有 Agent 如何接入录制与重放。`cmd/agentscope` 提供 `runs`、`inspect`、`export`、`diff`、`eval` 和 `test` 六个子命令。Go 测试可用 `agentscopetest` 驱动当前 Agent 执行严格重放或录制回归。 [核心接口](docs/design/core-types.md) · [文档索引](docs/README.md) · [离线样本](testdata/README.md)
 
+升级后两个完整示例分别位于 `examples/demo` 和 `examples/eino`。SDK 历史可通过 `inspect sdk-snapshot` 或 `inspect sdk-run` 检查。显式选择来源避免同 ID 混读。参见[预算与混合回归命令](docs/guides/README.md)和[存储所有权](docs/architecture/README.md)。
+
 ### 无凭据体验 Eino Graph
 
 在仓库根目录运行以下命令。默认模型和工具在本地执行，无需 MySQL。录制与回放步骤见 [Eino 指南](integrations/eino/docs/record-replay.md)。
@@ -85,11 +87,14 @@ flowchart LR
 AgentScope/
 ├── agentscope/                 # 核心领域层：Message、Model、ToolRegistry、SemanticError
 ├── agentscopetest/             # Go 测试中的严格重放、内存录制与断言
+├── trace/                      # 两版历史的只读投影
+├── analysis/                   # Inspect、Diff、Evaluate 新入口
+├── storage/                    # memory、mysql、query
 ├── cmd/agentscope/             # 查询、检查、导出、对比、评估及回归套件 CLI
-├── examples/demo/                   # CLI 示例入口（live / record / replay 三种模式）
+├── examples/demo/              # CLI 示例入口（live / record / replay 三种模式）
 ├── examples/eino/              # 多轮流式 Graph 示例
 ├── integrations/eino/          # 独立模块、文档与示例
-├── experiments/eino-spike/            # Eino 契约实验归档
+├── experiments/eino-spike/     # Eino 契约实验归档
 ├── diff/                       # 轨迹对齐、字段比较及结构化报告
 ├── evaluate/                   # 确定性规则编译与评估
 ├── inspect/                    # 从 Snapshot 聚合 Trace 与 Step
@@ -109,7 +114,7 @@ AgentScope/
 │   ├── demoagent/              # 示例自定义 Agent Loop（顺序工具调用、步数与超时控制）
 │   ├── demotools/              # 示例本地只读工具（get_product_info、get_inventory）
 │   └── storage/mysql/          # MySQL Recorder、一致性 Snapshot、单次调用重试与 golang-migrate 封装
-├── storage/mysql/migrations/                 # 录制、查询索引与 SDK 迁移（001–003）
+├── migrations/                 # 旧嵌入入口，SQL 位于 storage/mysql/migrations
 ├── provider/deepseek/          # DeepSeek 同步与流式适配
 ├── recording/                  # Recorder 接口、InMemoryRecorder、RecordRun 与边界装饰器
 ├── regression/                 # Suite 配置、Case 执行及结果汇总
@@ -406,11 +411,14 @@ flowchart LR
 AgentScope/
 ├── agentscope/                 # Core domain types: Message, Model, ToolRegistry, SemanticError
 ├── agentscopetest/             # Strict replay, in-memory recording, and Go test assertions
+├── trace/                      # 两版历史的只读投影
+├── analysis/                   # Inspect、Diff、Evaluate 新入口
+├── storage/                    # memory、mysql、query
 ├── cmd/agentscope/             # Query, inspect, export, diff, eval, and suite commands
-├── examples/demo/                   # CLI entrypoint supporting live / record / replay modes
+├── examples/demo/              # CLI entrypoint supporting live / record / replay modes
 ├── examples/eino/              # Multi-turn streaming Graph demo
 ├── integrations/eino/          # Standalone module, docs and examples
-├── experiments/eino-spike/            # Archived Eino experiments
+├── experiments/eino-spike/     # Archived Eino experiments
 ├── diff/                       # Trace alignment, field comparison, and reports
 ├── evaluate/                   # Deterministic rule compilation and evaluation
 ├── inspect/                    # Snapshot-to-Trace aggregation

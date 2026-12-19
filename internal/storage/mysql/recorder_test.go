@@ -22,6 +22,7 @@ import (
 	"github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/recording"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	"github.com/resonaaaaa/AgentScope/trace"
 )
 
 func TestMySQLRecorder(t *testing.T) {
@@ -122,6 +123,14 @@ func TestMySQLRecorder(t *testing.T) {
 		got, err := store.Snapshot(ctx, id)
 		if err != nil {
 			t.Fatal(err)
+		}
+		want, err := trace.FromEvents(id, file.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projected, err := trace.FromEvents(id, got)
+		if err != nil || !reflect.DeepEqual(want, projected) {
+			t.Fatal("projection changed in storage", err)
 		}
 		var buf bytes.Buffer
 		if err := snapshotfile.WriteSDKSnapshot(&buf, got); err != nil || !bytes.Equal(buf.Bytes(), data) {

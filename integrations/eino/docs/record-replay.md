@@ -8,7 +8,7 @@ go run ./examples/eino -mode record -file research.json
 go run ./examples/eino -mode replay -source <录制时的RunID> -file research.json
 ```
 
-Record 会打印回放参数。请选择新文件，已有文件不会被覆盖。默认使用固定的 Mock 和内存 Recorder，吞吐量数字是演示数据。Mock 的问题与回答逻辑仅适用于示例场景。
+在仓库根目录运行 `go run ./cmd/agentscope inspect sdk-snapshot research.json --json` 可检查已录制的流帧和工具来源，无需启动 Agent。Record 会打印回放参数。请选择新文件，已有文件不会被覆盖。默认使用固定的 Mock 和内存 Recorder，吞吐量数字是演示数据。Mock 的问题与回答逻辑仅适用于示例场景。
 
 | 检查项 | Live | Record | Replay |
 |---|---|---|---|

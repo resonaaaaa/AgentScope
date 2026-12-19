@@ -7,6 +7,9 @@ import (
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/agentscopetest"
+	newdiff "github.com/resonaaaaa/AgentScope/analysis/diff"
+	neweval "github.com/resonaaaaa/AgentScope/analysis/evaluate"
+	current "github.com/resonaaaaa/AgentScope/analysis/inspect"
 	"github.com/resonaaaaa/AgentScope/diff"
 	"github.com/resonaaaaa/AgentScope/evaluate"
 	"github.com/resonaaaaa/AgentScope/inspect"
@@ -17,9 +20,13 @@ import (
 	"github.com/resonaaaaa/AgentScope/storage/memory"
 	"github.com/resonaaaaa/AgentScope/storage/mysql"
 	"github.com/resonaaaaa/AgentScope/storage/query"
+	"github.com/resonaaaaa/AgentScope/trace"
 )
 
 var (
+	_ inspect.Trace                                                                 = current.Trace{}
+	_ diff.DiffReport                                                               = newdiff.DiffReport{}
+	_ evaluate.RuleSet                                                              = neweval.RuleSet{}
 	_ as.Recorder                                                                   = (*mysql.Store)(nil)
 	_ as.SnapshotReader                                                             = (*mysql.Store)(nil)
 	_ runquery.RunFilter                                                            = query.RunFilter{}
@@ -66,5 +73,20 @@ func TestConsumer(t *testing.T) {
 			t.Fatal(err)
 		}
 		id = r.ID()
+		if mode == as.ModeRecord {
+			events, err := store.Snapshot(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr, err := trace.FromEvents(id, events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !current.Describe(tr).Complete {
+				t.Fatal("missing end")
+			}
+			one := int64(1)
+			agentscopetest.RequireTracePass(t, regression.TraceResults{neweval.CheckBudget(tr, neweval.Budget{MaxModels: &one})})
+		}
 	}
 }
