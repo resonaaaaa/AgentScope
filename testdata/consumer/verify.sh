@@ -11,6 +11,7 @@ sha=$(git rev-parse HEAD)
 git diff --exit-code "$sha" --quiet
 echo "candidate=$sha version=$v"
 proxy=$work/proxy
+go build -o "$work/modzip" "$(dirname "$0")/modzip/main.go"
 for part in '' /integrations/eino /observability/otel; do
   path="$proxy/github.com/resonaaaaa/!agent!scope$part/@v"
   mkdir -p "$path"
@@ -26,7 +27,7 @@ for part in '' /integrations/eino /observability/otel; do
       excludes+=(":(exclude)$dir")
     done
   fi
-  git archive --format=zip --prefix="$mod$part@$v/" -o "$path/$v.zip" "$tree" -- . "${excludes[@]}"
+  git archive --format=tar --prefix="$mod$part@$v/" "$tree" -- . "${excludes[@]}" | "$work/modzip" > "$path/$v.zip"
 done
 external=$(go env GOPROXY)
 for method in source candidate; do
