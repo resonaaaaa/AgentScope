@@ -1,5 +1,5 @@
 // Copy this file to an external module to check the public import paths and replay.
-package consumer_test
+package main_test
 
 import (
 	"context"

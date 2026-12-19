@@ -237,6 +237,46 @@ data: [DONE]
 	}
 }
 
+func TestProviderFailureParity(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "synthetic outage", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	c, err := deepseek.NewClient("local", server.URL, server.Client())
+	check(t, err)
+	adapter, err := deepseek.NewAdapter(c)
+	check(t, err)
+	custom := as.ModelExecutorFunc(func(context.Context, as.ModelRequest) (as.ModelResponse, error) {
+		return as.ModelResponse{}, &deepseek.APIError{StatusCode: 503}
+	})
+	var recorded []trace.Trace
+	for _, exec := range []as.ModelExecutor{adapter, custom} {
+		ctx := t.Context()
+		db := memory.New()
+		scope, err := as.NewScope(as.ScopeConfig{Mode: as.ModeRecord, Recorder: db})
+		check(t, err)
+		r, err := scope.StartRun(ctx, as.RunOptions{})
+		check(t, err)
+		_, _, err = r.ModelCall(ctx, as.ModelRequest{Model: "local", Messages: []as.Message{{Role: as.RoleUser, Content: "plan"}}}, exec, as.ModelCallOptions{InvocationKey: "failed"})
+		if err == nil {
+			t.Fatal("expected provider failure")
+		}
+		check(t, r.Finish(ctx, as.RunOutcome{Status: as.RunStatusFailed, Error: &as.RunError{Code: "model", Message: "unavailable"}}))
+		check(t, scope.Close())
+		events, err := db.Snapshot(ctx, r.ID())
+		check(t, err)
+		tr, err := trace.FromEvents(r.ID(), events)
+		check(t, err)
+		if len(events) != 4 || len(tr.Steps) != 1 || tr.Steps[0].Failure == nil || tr.Steps[0].Failure.Code != "deepseek.http.503" || tr.Outcome.Status != as.RunStatusFailed {
+			t.Fatal("failed call or outcome lost", tr.Steps[0].Failure)
+		}
+		recorded = append(recorded, tr)
+	}
+	if pair := diff.Align(recorded[0], recorded[1])[0]; pair.Match != "stable" || len(pair.Changes) != 0 {
+		t.Fatal(pair)
+	}
+}
+
 type interrupted struct{ read bool }
 
 func (s *interrupted) Recv() (as.Chunk, error) {
@@ -283,5 +323,28 @@ func TestStreamEvidence(t *testing.T) {
 		if len(report.Steps) != 1 || len(report.Steps[0].Frames) != 1 || report.Steps[0].Stage != "model_stream_recv" || report.Steps[0].Prefix == "" || bytes.Contains(data, []byte("PRIVATE_MARKER")) {
 			t.Fatal("invalid prefix or disclosure")
 		}
+		offline, err := as.NewScope(as.ScopeConfig{Mode: as.ModeReplay, SnapshotReader: db})
+		check(t, err)
+		rr, err := offline.StartRun(t.Context(), as.RunOptions{ReplaySourceRunID: r.ID()})
+		check(t, err)
+		replay, _, err := rr.StreamModelCall(t.Context(), as.ModelRequest{}, nil, as.ModelCallOptions{InvocationKey: "planner/step-1"})
+		check(t, err)
+		frame, err := replay.Recv()
+		check(t, err)
+		if frame.Delta.Content != "seen-PRIVATE_MARKER" {
+			t.Fatal("missing replay prefix")
+		}
+		_, err = replay.Recv()
+		if cause == io.ErrUnexpectedEOF {
+			var recorded as.SemanticError
+			if !errors.As(err, &recorded) || recorded.ErrorCode() != "execution" {
+				t.Fatal("unexpected restored error", err)
+			}
+		} else if !errors.Is(err, cause) {
+			t.Fatal(err)
+		}
+		check(t, replay.Close())
+		check(t, rr.Finish(t.Context(), as.RunOutcome{Status: as.RunStatusCancelled}))
+		check(t, offline.Close())
 	}
 }

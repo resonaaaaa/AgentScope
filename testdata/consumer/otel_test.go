@@ -1,4 +1,4 @@
-package consumer_test
+package main_test
 
 import (
 	as "github.com/resonaaaaa/AgentScope/agentscope"

@@ -31,10 +31,11 @@ done
 external=$(go env GOPROXY)
 for method in source candidate; do
   if [[ $method == candidate ]]; then
-    export GOMODCACHE=$work/cache GONOSUMDB="$mod"
+    export GONOSUMDB="$mod"
     export GOPROXY="file://$proxy,$external"
   fi
   for variant in core eino otel both; do
+    if [[ $method == candidate ]]; then export GOMODCACHE="$work/cache-$variant"; fi
     dir="$work/$method-$variant"
     mkdir "$dir"
     cd "$dir"
@@ -65,6 +66,7 @@ for method in source candidate; do
       done
     fi
     if grep -q '/internal/' ./*.go; then exit 1; fi
+    go mod verify
     go build -o agent .
     if [[ $variant != core ]]; then go test -count=1 ./...; fi
     echo "$method/$variant"
