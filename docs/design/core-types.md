@@ -126,7 +126,7 @@ func (s *ModelCallStream) Result() (ModelResponse, error)
 func (s *ModelCallStream) Close() error
 ```
 
-草案第 7.2 节列出的 `ModelStreamChunk`、`ModelStreamDelta` 在当前代码中实际导出为 `Chunk`、`ChunkDelta`。`assembler` 为包内类型。函数适配器有 `ModelExecutorFunc` 和 `StreamingModelFunc`。调用方应读到终态或主动 Close，否则该 Operation 会占用活动名额。 [组装器](../../agentscope/assembler.go)
+`Chunk` 和 `ChunkDelta` 分别是模型调用和流式模型的块和增量数据。
 
 1. 单个流同时只允许一个 Recv。重叠读取返回 `ErrConcurrentStreamRecv`。阻塞读取在终态锁外进行，底层 Close 须能解除阻塞。
 2. Record 先提交 `model_stream_chunk`，再执行组装，成功后才把 Chunk 交给 Agent。若组装拒绝该块，事件中仍有原始证据。组装器先暂存本块所有工具变化，任一索引冲突时保留此前已接受的前缀。
