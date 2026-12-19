@@ -53,7 +53,7 @@ func stockFixture(t *testing.T, modelName string) (agentscopetest.RecordOptions,
 		}),
 	}
 	return agentscopetest.RecordOptions{Run: recording.Run{AgentType: "stock-regression", AgentVersion: "v1", Input: "Check stock for ID 1.", Config: config}, Rules: &rules,
-		Tools: []agentscope.RegisteredTool{tool}}, func(ctx context.Context, input string, model agentscope.Model, tools *agentscope.ToolRegistry) (agentscope.Message, error) {
+		Tools: []agentscope.RegisteredTool{tool}}, func(ctx context.Context, input string, model agentscope.Model, tools *agentscope.LegacyToolRegistry) (agentscope.Message, error) {
 		return demoagent.NewAgent(model, tools, cfg).Run(ctx, input)
 	}
 }

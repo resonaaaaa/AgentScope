@@ -16,8 +16,8 @@ import (
 func TestDiffOffline(t *testing.T) {
 	t.Setenv(dsnKey, "")
 	t.Setenv("DEEPSEEK_API_KEY", "lookup")
-	baseline := filepath.FromSlash("../../testdata/diff-baseline.json")
-	candidate := filepath.FromSlash("../../testdata/diff-candidate.json")
+	baseline := filepath.FromSlash("../../testdata/diff/diff-baseline.json")
+	candidate := filepath.FromSlash("../../testdata/diff/diff-candidate.json")
 	args := []string{"diff", "snapshot", baseline, "snapshot", candidate}
 	runCLI := func(args []string, wantCode int) string {
 		t.Helper()

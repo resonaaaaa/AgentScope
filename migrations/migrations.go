@@ -1,8 +1,7 @@
+// Package migrations preserves the original import path for embedded MySQL scripts.
 package migrations
 
-import "embed"
+import mysqlmigrations "github.com/resonaaaaa/AgentScope/storage/mysql/migrations"
 
-// Files embeds versioned *.up.sql and *.down.sql migration scripts.
-//
-//go:embed *.sql
-var Files embed.FS
+// Files contains the same up and down scripts as the storage package.
+var Files = mysqlmigrations.Files

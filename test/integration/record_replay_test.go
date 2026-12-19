@@ -176,9 +176,9 @@ func newProvider(t *testing.T, apiKey, baseURL string, client *http.Client) *dee
 	return model
 }
 
-func registerProductTools(t *testing.T, wrap func(agentscope.RegisteredTool) agentscope.RegisteredTool) *agentscope.ToolRegistry {
+func registerProductTools(t *testing.T, wrap func(agentscope.RegisteredTool) agentscope.RegisteredTool) *agentscope.LegacyToolRegistry {
 	t.Helper()
-	var registry agentscope.ToolRegistry
+	var registry agentscope.LegacyToolRegistry
 	for _, tool := range demotools.ProductTools() {
 		if err := registry.Register(wrap(tool)); err != nil {
 			t.Fatal(err)

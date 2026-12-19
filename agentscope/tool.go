@@ -1,10 +1,10 @@
 package agentscope
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 )
@@ -19,93 +19,75 @@ type ToolDefinition struct {
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
-// ToolExecutor executes a tool call.
+type ToolInvocationKey string
+type ToolCallOrigin string
+
+const (
+	ToolCallOriginModel  ToolCallOrigin = "model"
+	ToolCallOriginDirect ToolCallOrigin = "direct"
+)
+
+type ToolCallRequest struct {
+	Name      string
+	Arguments json.RawMessage
+}
+
+type ToolResult struct {
+	Output json.RawMessage `json:",omitempty"`
+	Error  *ToolError
+}
+
+type ToolError struct{ Code, Message string }
+
+type ToolExecutionResult struct {
+	CallID string
+	Result ToolResult
+}
+
 type ToolExecutor interface {
-	Execute(
-		ctx context.Context,
-		arguments json.RawMessage,
-	) (json.RawMessage, error)
+	Execute(context.Context, ToolCallRequest) (ToolResult, error)
 }
 
-// RegisteredTool pairs a model-visible definition with its executor.
-type RegisteredTool struct {
-	Definition ToolDefinition
-	Executor   ToolExecutor
+type ToolExecutorFunc func(context.Context, ToolCallRequest) (ToolResult, error)
+
+func (f ToolExecutorFunc) Execute(ctx context.Context, c ToolCallRequest) (ToolResult, error) {
+	return f(ctx, c)
 }
 
-// ToolRegistry stores tools by name.
-type ToolRegistry struct {
-	tools  map[string]RegisteredTool
-	frozen bool
-	order  []string
+func objectJSON(raw []byte) bool {
+	b := bytes.TrimSpace(raw)
+	return len(b) > 0 && b[0] == '{' && json.Valid(b)
 }
 
-func (tr *ToolRegistry) snapshot() *ToolRegistry {
-	if tr == nil {
-		return nil
+// ValidateToolArguments checks the JSON object contract used by tool calls.
+func ValidateToolArguments(raw json.RawMessage) error {
+	if !objectJSON(raw) {
+		return ErrInvalidToolCall
 	}
-	copy := &ToolRegistry{frozen: true, tools: make(map[string]RegisteredTool, len(tr.tools)), order: slices.Clone(tr.order)}
-	for name, tool := range tr.tools {
-		tool.Definition.Parameters = slices.Clone(tool.Definition.Parameters)
-		copy.tools[name] = tool
-	}
-	return copy
-}
-
-// Register adds a tool after validating its name, schema JSON, and executor.
-func (tr *ToolRegistry) Register(tool RegisteredTool) error {
-	if tr.frozen {
-		return ErrToolRegistryFrozen
-	}
-	name := tool.Definition.Name
-	if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
-		return errors.New("invalid tool name")
-	}
-	if _, exists := tr.tools[name]; exists {
-		return fmt.Errorf("tool %q is already registered", name)
-	}
-	if !json.Valid(tool.Definition.Parameters) {
-		return fmt.Errorf("tool %q has invalid parameters JSON", name)
-	}
-	if tool.Executor == nil {
-		return fmt.Errorf("tool %q has no executor", name)
-	}
-	if tr.tools == nil {
-		tr.tools = make(map[string]RegisteredTool)
-	}
-	tool.Definition.Parameters = slices.Clone(tool.Definition.Parameters)
-	tr.tools[name] = tool
-	tr.order = append(tr.order, name)
 	return nil
 }
 
-// Definitions returns copies in registration order for SDK snapshots and
-// in the original name order for standalone registries.
-func (tr *ToolRegistry) Definitions() []ToolDefinition {
-	names := tr.order
-	if !tr.frozen {
-		names = slices.Clone(names)
-		slices.Sort(names)
+func normalizeTool(v ToolResult, err error) (ToolResult, error) {
+	if err != nil {
+		return ToolResult{}, err
 	}
-
-	definitions := make([]ToolDefinition, 0, len(names))
-	for _, name := range names {
-		definition := tr.tools[name].Definition
-		definition.Parameters = slices.Clone(definition.Parameters)
-		definitions = append(definitions, definition)
+	if v.Error != nil {
+		if len(v.Output) != 0 || strings.TrimSpace(v.Error.Code) == "" || strings.TrimSpace(v.Error.Message) == "" {
+			return ToolResult{}, ErrInvalidToolResult
+		}
+	} else if len(v.Output) == 0 {
+		v.Output = json.RawMessage("null")
+	} else if !json.Valid(v.Output) {
+		return ToolResult{}, ErrInvalidToolResult
 	}
-	return definitions
+	return copyToolResult(v), nil
 }
 
-// Execute runs the tool registered under name.
-func (tr *ToolRegistry) Execute(ctx context.Context, name string, arguments json.RawMessage) (json.RawMessage, error) {
-	if !json.Valid(arguments) {
-		return nil, fmt.Errorf("invalid arguments JSON: %q", arguments)
+func copyToolResult(v ToolResult) ToolResult {
+	v.Output = slices.Clone(v.Output)
+	if v.Error != nil {
+		toolError := *v.Error
+		v.Error = &toolError
 	}
-
-	tool, ok := tr.tools[name]
-	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrToolNotFound, name)
-	}
-	return tool.Executor.Execute(ctx, arguments)
+	return v
 }

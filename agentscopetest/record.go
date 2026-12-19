@@ -50,7 +50,7 @@ func RecordCase(ctx context.Context, options RecordOptions, execute ExecuteAgent
 	if err != nil {
 		return fail("setup", err, "could not configure recording model", recording.Snapshot{})
 	}
-	registry := &agentscope.ToolRegistry{}
+	registry := &agentscope.LegacyToolRegistry{}
 	for _, tool := range options.Tools {
 		executor, err := recording.NewRecordingToolExecutor(tool.Definition.Name, tool.Executor, recorder, options.Run.ID)
 		if err == nil {

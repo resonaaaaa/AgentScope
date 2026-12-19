@@ -1,0 +1,8 @@
+{
+  "schema_version": "trace-budget/1",
+  "cases": [
+    {"kind":"snapshot","reference":"../diff/diff-baseline.json","budget":{"max_models":100}},
+    {"kind":"sdk-snapshot","reference":"../snapshots/v2-sync.json","budget":{"max_tools":1}},
+    {"kind":"sdk-snapshot","reference":"../snapshots/v2-partial.json","budget":{"max_tokens":100}}
+  ]
+}

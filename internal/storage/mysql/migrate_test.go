@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/resonaaaaa/AgentScope/migrations"
+	"github.com/resonaaaaa/AgentScope/storage/mysql/migrations"
 )
 
 func TestEmbeddedMigrationsSource(t *testing.T) {

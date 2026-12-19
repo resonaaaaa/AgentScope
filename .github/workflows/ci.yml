@@ -10,8 +10,83 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test -count=1 ./...
+      - name: Test core independently
+        env:
+          GOWORK: "off"
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Check documented offline fixtures
+        shell: bash
+        env:
+          GOWORK: "off"
+        run: |
+          cli="$RUNNER_TEMP/agentscope-cli"
+          go build -o "$cli" ./cmd/agentscope
+          "$cli" inspect snapshot testdata/snapshots/snapshot-v1.json
+          "$cli" diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json --json
+          "$cli" eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-pass.json
+          status=0
+          "$cli" eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-fail.json --json > "$RUNNER_TEMP/eval.json" || status=$?
+          test "$status" -eq 1
+          grep -q 'insufficient_evidence' "$RUNNER_TEMP/eval.json"
+          "$cli" inspect sdk-snapshot testdata/snapshots/v2-failed.json --json
+          "$cli" diff sdk-snapshot testdata/snapshots/v2-sync.json sdk-snapshot testdata/snapshots/v2-sync.json --json
+          "$cli" eval sdk-snapshot testdata/snapshots/v2-sync.json --rules testdata/evaluate/sdk-budget.json
+          cd "$RUNNER_TEMP"
+          status=0
+          "$cli" test --trace-suite "$GITHUB_WORKSPACE/testdata/regression/trace-suite.json" --json > trace-suite.json || status=$?
+          test "$status" -eq 1
+          jq -e '[.[].Status] == ["passed","failed","insufficient_evidence"]' trace-suite.json
+          status=0
+          "$cli" test --suite "$GITHUB_WORKSPACE/testdata/regression/suite.json" --json > suite.json || status=$?
+          test "$status" -eq 1
+          jq -e '[.cases[] | [.id, .status]] == [["complete-baseline","passed"],["candidate-lookup","failed"]]' suite.json
+      - name: Build and test Eino independently
+        working-directory: integrations/eino
+        env:
+          GOWORK: "off"
+        run: |
+          go build ./...
+          go vet ./...
+          go test -count=1 ./...
+          for example in basic streaming tools record-replay; do
+            go run ./examples/"$example"
+          done
+      - name: Test demo independently
+        working-directory: examples/eino
+        env:
+          GOWORK: "off"
+        run: |
+          go build -o "$RUNNER_TEMP/eino-demo" .
+          go vet ./...
+          go test -count=1 ./...
+      - name: Check the standalone Eino spike
+        working-directory: experiments/eino-spike
+        env:
+          GOWORK: "off"
+        run: |
+          go vet ./...
+          go test -race -count=1 -timeout 240s ./...
+      - name: Test external imports against this checkout
+        env:
+          GOWORK: "off"
+        run: |
+          consumer="$(mktemp -d)"
+          cp testdata/consumer/consumer_test.go "$consumer/"
+          cd "$consumer"
+          go mod init example.org/consumer
+          go mod edit -replace github.com/resonaaaaa/AgentScope="$GITHUB_WORKSPACE"
+          go mod edit -replace github.com/resonaaaaa/AgentScope/integrations/eino="$GITHUB_WORKSPACE/integrations/eino"
+          go mod tidy
+          go test -count=1 ./...
+      - name: Verify module interoperability
+        run: |
+          export GOWORK="$RUNNER_TEMP/go.work"
+          (cd "$RUNNER_TEMP" && GOWORK=off go work init "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/integrations/eino" "$GITHUB_WORKSPACE/examples/eino")
+          go vet ./... ./integrations/eino/... ./examples/eino/...
+          go test -count=1 ./... ./integrations/eino/... ./examples/eino/...
+          go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./examples/eino/...
 
   mysql-integration:
     runs-on: ubuntu-latest
@@ -48,3 +123,7 @@ jobs:
           grep -q '^--- PASS: TestMySQLListRuns ' replay-test.log
           go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$' | tee cli-test.log
           grep -q '^--- PASS: TestMySQLCLI ' cli-test.log
+          go test -v -count=1 ./storage/mysql | tee public-test.log
+          grep -q '^--- PASS: TestMySQLPublic ' public-test.log
+          (cd examples/eino && GOWORK=off go test -v -count=1 -run '^TestMySQLDemo$' ./...) | tee demo-test.log
+          grep -q '^--- PASS: TestMySQLDemo ' demo-test.log

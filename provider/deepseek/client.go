@@ -120,25 +120,9 @@ func (c *Client) createChatCompletion(ctx context.Context, request deepSeekReque
 	if request.Stream {
 		return deepSeekResponse{}, errors.New("streaming DeepSeek requests are not supported")
 	}
-	body, err := json.Marshal(request)
+	httpResponse, err := c.send(ctx, request)
 	if err != nil {
-		return deepSeekResponse{}, fmt.Errorf("encode DeepSeek request: %w", err)
-	}
-	endpoint, err := url.JoinPath(c.baseURL, chatCompletionsPath)
-	if err != nil {
-		return deepSeekResponse{}, fmt.Errorf("build DeepSeek endpoint: %w", err)
-	}
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return deepSeekResponse{}, fmt.Errorf("build DeepSeek request: %w", err)
-	}
-	httpRequest.Header.Set("Authorization", "Bearer "+c.apiKey)
-	httpRequest.Header.Set("Content-Type", "application/json")
-	httpRequest.Header.Set("Accept", "application/json")
-
-	httpResponse, err := c.httpClient.Do(httpRequest)
-	if err != nil {
-		return deepSeekResponse{}, fmt.Errorf("send DeepSeek request: %w", err)
+		return deepSeekResponse{}, err
 	}
 	defer httpResponse.Body.Close()
 	responseBody, err := io.ReadAll(io.LimitReader(httpResponse.Body, c.maxResponseBytes+1))
@@ -208,4 +192,32 @@ func parseAPIError(status int, body []byte, apiKey string) *APIError {
 
 func redactAPIKey(value, apiKey string) string {
 	return strings.ReplaceAll(value, apiKey, "[REDACTED]")
+}
+
+func (c *Client) send(ctx context.Context, request deepSeekRequest) (*http.Response, error) {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode DeepSeek request: %w", err)
+	}
+	endpoint, err := url.JoinPath(c.baseURL, chatCompletionsPath)
+	if err != nil {
+		return nil, fmt.Errorf("build DeepSeek endpoint: %w", err)
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("build DeepSeek request: %w", err)
+	}
+	httpRequest.Header.Set("Authorization", "Bearer "+c.apiKey)
+	httpRequest.Header.Set("Content-Type", "application/json")
+	if request.Stream {
+		httpRequest.Header.Set("Accept", "text/event-stream")
+	} else {
+		httpRequest.Header.Set("Accept", "application/json")
+	}
+
+	httpResponse, err := c.httpClient.Do(httpRequest)
+	if err != nil {
+		return nil, fmt.Errorf("send DeepSeek request: %w", err)
+	}
+	return httpResponse, nil
 }

@@ -4,6 +4,7 @@
 package mysql
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +21,8 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	"github.com/resonaaaaa/AgentScope/trace"
 )
 
 func TestMySQLRecorder(t *testing.T) {
@@ -61,7 +65,8 @@ func TestMySQLRecorder(t *testing.T) {
 	if err := MigrateUp(ctx, dsn); err != nil {
 		t.Fatalf("idempotent MigrateUp failed: %v", err)
 	}
-	if err := MigrateDown(ctx, dsn, 1); err != nil {
+	// Roll back the SDK tables and the run-query indexes.
+	if err := MigrateDown(ctx, dsn, 2); err != nil {
 		t.Fatalf("MigrateDown failed: %v", err)
 	}
 	var indexes int
@@ -69,13 +74,99 @@ func TestMySQLRecorder(t *testing.T) {
 		WHERE table_schema=DATABASE() AND table_name='runs' AND index_name='idx_runs_started_at_id'`).Scan(&indexes); err != nil || indexes != 0 {
 		t.Fatalf("query index still exists after down migration: %d, %v", indexes, err)
 	}
-	if err := MigrateUp(ctx, dsn); err != nil {
-		t.Fatalf("re-apply MigrateUp after down failed: %v", err)
-	}
 	r, err := NewRecorder(db)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Seed the original schema before adding query indexes or SDK tables.
+	const legacyID = "before-sdk"
+	if err := r.StartRun(ctx, recording.Run{ID: legacyID, AgentType: "demo", AgentVersion: "v1", Input: "查询", Config: json.RawMessage(`{"model":"stub"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.FinishRun(ctx, legacyID, &agentscope.Message{Role: agentscope.RoleAssistant, Content: "完成"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.Snapshot(ctx, legacyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{1, 2} {
+		if version == 2 {
+			if err := MigrateDown(ctx, dsn, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := MigrateUp(ctx, dsn); err != nil {
+			t.Fatalf("upgrade from %03d: %v", version, err)
+		}
+		after, err := r.Snapshot(ctx, legacyID)
+		if err != nil || !reflect.DeepEqual(before, after) {
+			t.Fatalf("legacy snapshot changed after upgrade from %03d: %v, got %+v, want %+v", version, err, after, before)
+		}
+	}
+	t.Run("frozen SDK history", func(t *testing.T) {
+		data, err := os.ReadFile("../../../testdata/snapshots/v2-sync.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var file struct{ Payload []agentscope.ExecutionEvent }
+		if err := json.Unmarshal(data, &file); err != nil {
+			t.Fatal(err)
+		}
+		store := r.SDK()
+		for _, e := range file.Payload {
+			if err := store.Append(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		id := file.Payload[0].RunID
+		got, err := store.Snapshot(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := trace.FromEvents(id, file.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projected, err := trace.FromEvents(id, got)
+		if err != nil || !reflect.DeepEqual(want, projected) {
+			t.Fatal("projection changed in storage", err)
+		}
+		var buf bytes.Buffer
+		if err := snapshotfile.WriteSDKSnapshot(&buf, got); err != nil || !bytes.Equal(buf.Bytes(), data) {
+			t.Fatalf("MySQL changed historical evidence: %v", err)
+		}
+	})
+	t.Run("SDK event and outcome", func(t *testing.T) {
+		store := r.SDK()
+		scope, err := agentscope.NewScope(agentscope.ScopeConfig{Mode: agentscope.ModeRecord, Recorder: store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := scope.StartRun(ctx, agentscope.RunOptions{Metadata: map[string]json.RawMessage{"sample": []byte("42")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = run.ModelCall(ctx, agentscope.ModelRequest{}, agentscope.ModelExecutorFunc(func(context.Context, agentscope.ModelRequest) (agentscope.ModelResponse, error) {
+			return agentscope.ModelResponse{}, nil
+		}), agentscope.ModelCallOptions{InvocationKey: "a"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = run.Finish(ctx, agentscope.RunOutcome{Status: agentscope.RunStatusSucceeded}); err != nil {
+			t.Fatal(err)
+		}
+		events, err := store.Snapshot(ctx, run.ID())
+		if err != nil || len(events) != 4 || !strings.Contains(string(events[0].Payload), "sample") {
+			t.Fatal(events, err)
+		}
+		if err = store.Append(ctx, events[3]); err != nil {
+			t.Fatal(err)
+		}
+		if err = scope.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
 	appendEvent := func(t *testing.T, event recording.ExecutionEvent) {
 		t.Helper()
 		if err := r.Append(ctx, event); err != nil {

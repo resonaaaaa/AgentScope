@@ -7,8 +7,8 @@ import (
 
 	"github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/inspect"
+	"github.com/resonaaaaa/AgentScope/internal/protection"
 	"github.com/resonaaaaa/AgentScope/recording"
-	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
 // Compare aligns two validated traces and reports observed differences using safe summaries.
@@ -44,7 +44,7 @@ func Compare(baseline, candidate Input, options Options) (DiffReport, error) {
 	if err != nil {
 		return DiffReport{}, fmt.Errorf("candidate: %w: %w", ErrInvalidTrace, err)
 	}
-	protect := func(s string) string { return snapshotfile.DisplayText(s, options.Credentials...) }
+	protect := func(s string) string { return protection.DisplayText(s, options.Credentials...) }
 	r := DiffReport{
 		Baseline: Source{protect(left.Run.ID), baseline.Format}, Candidate: Source{protect(right.Run.ID), candidate.Format},
 		ConditionChanges: []FieldChange{}, StepDiffs: []StepDiff{}, RunResultChanges: []FieldChange{}, RecordingIntegrityChanges: []IntegrityChange{},

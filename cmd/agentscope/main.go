@@ -8,7 +8,7 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	"github.com/resonaaaaa/AgentScope/internal/protection"
 )
 
 type usageError struct{ error }
@@ -63,7 +63,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	fmt.Fprintln(stderr, "agentscope:", snapshotfile.DisplayText(err.Error(), credentials()...))
+	fmt.Fprintln(stderr, "agentscope:", protection.DisplayText(err.Error(), credentials()...))
 	var usage usageError
 	if errors.As(err, &usage) {
 		return 2

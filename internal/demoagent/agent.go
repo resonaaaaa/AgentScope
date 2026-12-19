@@ -35,7 +35,7 @@ var (
 // Agent runs a model and its registered tools.
 type Agent struct {
 	model    agentscope.Model
-	registry *agentscope.ToolRegistry
+	registry *agentscope.LegacyToolRegistry
 	config   AgentConfig
 }
 
@@ -48,7 +48,7 @@ type AgentConfig struct {
 	SystemPrompt string
 }
 
-func NewAgent(model agentscope.Model, registry *agentscope.ToolRegistry, config AgentConfig) *Agent {
+func NewAgent(model agentscope.Model, registry *agentscope.LegacyToolRegistry, config AgentConfig) *Agent {
 	return &Agent{
 		model:    model,
 		registry: registry,

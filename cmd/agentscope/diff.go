@@ -5,50 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/resonaaaaa/AgentScope/diff"
-	"github.com/resonaaaaa/AgentScope/inspect"
-	"github.com/resonaaaaa/AgentScope/recording"
-	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
-
-type snapshotReader interface {
-	Snapshot(context.Context, string) (recording.Snapshot, error)
-}
-
-type diffSource struct{ kind, reference string }
-
-func parseDiffSource(kind, reference string) (diffSource, error) {
-	switch kind {
-	case "run":
-		if !validID(reference) {
-			return diffSource{}, badArgs("invalid diff run ID")
-		}
-	case "snapshot":
-		if strings.TrimSpace(reference) == "" {
-			return diffSource{}, badArgs("diff snapshot path is required")
-		}
-	default:
-		return diffSource{}, badArgs("diff source must be run or snapshot")
-	}
-	return diffSource{kind, reference}, nil
-}
-
-func (s diffSource) load(ctx context.Context, store snapshotReader) (diff.Input, error) {
-	var source snapshotfile.LoadedSnapshot
-	var err error
-	if s.kind == "run" {
-		source.Snapshot, err = store.Snapshot(ctx, s.reference)
-	} else {
-		source, err = loadSnapshotFile(ctx, s.reference)
-	}
-	if err != nil {
-		return diff.Input{}, err
-	}
-	trace, err := inspect.Build(source.Snapshot)
-	return diff.Input{Trace: trace, Format: source.Format}, err
-}
 
 func runDiff(ctx context.Context, args []string, out io.Writer) error {
 	fs := flagSet("diff")
@@ -61,28 +20,27 @@ func runDiff(ctx context.Context, args []string, out io.Writer) error {
 	if len(positionals) != 4 {
 		return badArgs("diff requires two sources: (run ID | snapshot PATH) (run ID | snapshot PATH)")
 	}
-	left, err := parseDiffSource(positionals[0], positionals[1])
+	if sdkKind(positionals[0]) || sdkKind(positionals[2]) {
+		return diffSDK(ctx, positionals, out, *asJSON, *showUnchanged)
+	}
+	left, err := parseSource("diff", positionals[0], positionals[1])
 	if err != nil {
 		return err
 	}
-	right, err := parseDiffSource(positionals[2], positionals[3])
+	right, err := parseSource("diff", positionals[2], positionals[3])
 	if err != nil {
 		return err
 	}
-	var store snapshotReader
-	if left.kind == "run" || right.kind == "run" {
-		reader, closeDB, err := connect(ctx)
-		if err != nil {
-			return err
-		}
-		defer closeDB()
-		store = reader
+	var inputs resolver
+	defer inputs.close()
+	if err := inputs.open(ctx, left.kind == "run" || right.kind == "run"); err != nil {
+		return err
 	}
-	a, err := left.load(ctx, store)
+	a, err := inputs.diffInput(ctx, left)
 	if err != nil {
 		return fmt.Errorf("baseline: %w", err)
 	}
-	b, err := right.load(ctx, store)
+	b, err := inputs.diffInput(ctx, right)
 	if err != nil {
 		return fmt.Errorf("candidate: %w", err)
 	}

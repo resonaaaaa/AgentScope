@@ -1,0 +1,2 @@
+/testdata/**/*.json text eol=lf
+/storage/mysql/migrations/*.sql text eol=lf

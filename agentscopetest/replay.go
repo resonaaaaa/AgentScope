@@ -13,7 +13,7 @@ import (
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
-type ExecuteAgent func(context.Context, string, agentscope.Model, *agentscope.ToolRegistry) (agentscope.Message, error)
+type ExecuteAgent func(context.Context, string, agentscope.Model, *agentscope.LegacyToolRegistry) (agentscope.Message, error)
 
 // ReplayCase matches current Agent calls and optionally evaluates the original replay evidence.
 func ReplayCase(ctx context.Context, baseline io.Reader, input string, compareConfig replay.ConfigComparer, tools []agentscope.ToolDefinition, rules *evaluate.RuleSet, execute ExecuteAgent, credentials ...string) (regression.CaseResult, error) {
@@ -38,7 +38,7 @@ func ReplayCase(ctx context.Context, baseline io.Reader, input string, compareCo
 	if err != nil {
 		return helperError(result, "setup", err, "could not configure replay model")
 	}
-	registry := &agentscope.ToolRegistry{}
+	registry := &agentscope.LegacyToolRegistry{}
 	for _, definition := range tools {
 		executor, err := replay.NewReplayToolExecutor(definition.Name, session)
 		if err == nil {

@@ -17,7 +17,7 @@ func (f toolExecutorFunc) Execute(ctx context.Context, arguments json.RawMessage
 	return f(ctx, arguments)
 }
 
-func registeredTool(name string, executor ToolExecutor) RegisteredTool {
+func registeredTool(name string, executor LegacyToolExecutor) RegisteredTool {
 	return RegisteredTool{
 		Definition: ToolDefinition{Name: name, Parameters: json.RawMessage(`{"type":"object"}`)},
 		Executor:   executor,
@@ -26,7 +26,7 @@ func registeredTool(name string, executor ToolExecutor) RegisteredTool {
 
 // this test checks that Register and Execute work together, and that the context and arguments are passed through to the executor.
 func TestToolRegistryRegisterAndExecute(t *testing.T) {
-	var registry ToolRegistry
+	var registry LegacyToolRegistry
 	ctx := context.WithValue(context.Background(), struct{}{}, "request")
 	arguments := json.RawMessage(`{"id":"P1001"}`)
 	result := json.RawMessage(`{"name":"Product"}`)
@@ -49,7 +49,7 @@ func TestToolRegistryRegisterAndExecute(t *testing.T) {
 
 // this test checks that Register rejects duplicate tool names, and that the first registered tool is still used.
 func TestToolRegistryDuplicateRegistration(t *testing.T) {
-	var registry ToolRegistry
+	var registry LegacyToolRegistry
 	first := registeredTool("search", toolExecutorFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`"first"`), nil
 	}))
@@ -69,7 +69,7 @@ func TestToolRegistryDuplicateRegistration(t *testing.T) {
 
 // this test checks that Execute returns an error when a tool is not found.
 func TestToolRegistryUnknownTool(t *testing.T) {
-	var registry ToolRegistry
+	var registry LegacyToolRegistry
 	_, err := registry.Execute(context.Background(), "missing", json.RawMessage(`{}`))
 	if !errors.Is(err, ErrToolNotFound) {
 		t.Fatalf("Execute error = %v; want ErrToolNotFound", err)
@@ -80,7 +80,7 @@ func TestToolRegistryUnknownTool(t *testing.T) {
 func TestToolRegistryInvalidName(t *testing.T) {
 	for _, name := range []string{"", " \t", " lookup", "lookup "} {
 		t.Run(name, func(t *testing.T) {
-			var registry ToolRegistry
+			var registry LegacyToolRegistry
 			if err := registry.Register(registeredTool(name, toolExecutorFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) {
 				return nil, nil
 			}))); err == nil {
@@ -95,7 +95,7 @@ func TestToolRegistryInvalidName(t *testing.T) {
 
 // this test checks that Definitions returns a sorted copy of the definitions, and that the returned definitions are independent of the registry.
 func TestToolRegistryDefinitionsSortedAndIndependent(t *testing.T) {
-	var registry ToolRegistry
+	var registry LegacyToolRegistry
 	executor := toolExecutorFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) { return nil, nil })
 	for _, name := range []string{"zeta", "alpha", "middle"} {
 		tool := registeredTool(name, executor)
@@ -121,7 +121,7 @@ func TestToolRegistryDefinitionsSortedAndIndependent(t *testing.T) {
 // this test checks that Register rejects invalid JSON schema, and that the registry remains empty.
 func TestToolRegistryRejectsInvalidSchemaJSON(t *testing.T) {
 	for _, schema := range []json.RawMessage{nil, json.RawMessage(`{"type":`)} {
-		var registry ToolRegistry
+		var registry LegacyToolRegistry
 		tool := registeredTool("search", toolExecutorFunc(func(context.Context, json.RawMessage) (json.RawMessage, error) { return nil, nil }))
 		tool.Definition.Parameters = schema
 		if err := registry.Register(tool); err == nil {
@@ -134,7 +134,7 @@ func TestToolRegistryRejectsInvalidSchemaJSON(t *testing.T) {
 }
 
 func TestToolRegistryRejectsNilExecutor(t *testing.T) {
-	var registry ToolRegistry
+	var registry LegacyToolRegistry
 	if err := registry.Register(registeredTool("search", nil)); err == nil {
 		t.Fatal("Register accepted nil executor")
 	}

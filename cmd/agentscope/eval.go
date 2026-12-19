@@ -11,7 +11,7 @@ import (
 
 	"github.com/resonaaaaa/AgentScope/evaluate"
 	"github.com/resonaaaaa/AgentScope/inspect"
-	"github.com/resonaaaaa/AgentScope/recording"
+
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
@@ -23,36 +23,30 @@ func runEval(ctx context.Context, args []string, out io.Writer) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if len(source) != 2 || strings.TrimSpace(*path) == "" || strings.TrimSpace(source[1]) == "" ||
-		(source[0] != "run" && source[0] != "snapshot") || (source[0] == "run" && !validID(source[1])) {
+	if len(source) != 2 || strings.TrimSpace(*path) == "" {
 		return false, badArgs("eval requires (run ID | snapshot PATH) --rules PATH")
+	}
+	if sdkKind(source[0]) {
+		return evalSDK(ctx, source[0], source[1], *path, out, *asJSON)
+	}
+	src, err := parseSource("eval", source[0], source[1])
+	if err != nil {
+		return false, err
 	}
 	rules, err := readRules(*path)
 	if err != nil {
 		return false, err
 	}
-	var snapshot recording.Snapshot
-	if source[0] == "snapshot" {
-		loaded, err := loadSnapshotFile(ctx, source[1])
-		if err != nil {
-			return false, err
-		}
-		if loaded.Format != snapshotfile.ReplaySnapshot {
-			return false, errors.New("Diagnostic Export cannot be evaluated; use a Replay Snapshot")
-		}
-		snapshot = loaded.Snapshot
-	} else {
-		store, closeDB, err := connect(ctx)
-		if err != nil {
-			return false, err
-		}
-		defer closeDB()
-		snapshot, err = store.Snapshot(ctx, source[1])
-		if err != nil {
-			return false, err
-		}
+	var inputs resolver
+	defer inputs.close()
+	loaded, err := inputs.load(ctx, src)
+	if err != nil {
+		return false, err
 	}
-	trace, err := inspect.Build(snapshot)
+	if src.kind == "snapshot" && loaded.Format != snapshotfile.ReplaySnapshot {
+		return false, errors.New("Diagnostic Export cannot be evaluated; use a Replay Snapshot")
+	}
+	trace, err := inspect.Build(loaded.Snapshot)
 	if err != nil {
 		return false, err
 	}

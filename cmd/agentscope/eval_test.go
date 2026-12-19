@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	evalBaseline = "../../testdata/diff-baseline.json"
-	evalPass     = "../../testdata/eval-rules-pass.json"
-	evalFail     = "../../testdata/eval-rules-fail.json"
+	evalBaseline = "../../testdata/diff/diff-baseline.json"
+	evalPass     = "../../testdata/evaluate/eval-rules-pass.json"
+	evalFail     = "../../testdata/evaluate/eval-rules-fail.json"
 )
 
 func writeEvalFile(t *testing.T, data string) string {

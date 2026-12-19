@@ -12,7 +12,7 @@ import (
 	mysqlmigrate "github.com/golang-migrate/migrate/v4/database/mysql"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 
-	"github.com/resonaaaaa/AgentScope/migrations"
+	"github.com/resonaaaaa/AgentScope/storage/mysql/migrations"
 )
 
 // MigrateUp applies all pending embedded up migrations to the target MySQL database.
