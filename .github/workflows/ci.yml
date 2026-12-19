@@ -88,6 +88,30 @@ jobs:
           go test -count=1 ./... ./integrations/eino/... ./examples/eino/...
           go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./examples/eino/...
 
+  otel:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            observability/otel/go.sum
+            examples/otel/go.sum
+      - name: Test telemetry modules independently
+        run: |
+          for module in observability/otel examples/otel; do
+            (cd "$module" && go vet ./... && go test -race -count=1 -timeout 240s ./...)
+          done
+          (cd examples/otel && go run .)
+      - name: Verify the checked-in workspace
+        env:
+          GOWORK: "auto"
+        run: |
+          go test -count=1 ./... ./integrations/eino/... ./examples/eino/... ./observability/otel/... ./examples/otel/...
+
   mysql-integration:
     runs-on: ubuntu-latest
     services:

@@ -13,7 +13,7 @@ AgentScope 按模型和工具的调用边界记录执行过程。一次 Run 先�
 | 既有 Demo 与 M2 回归 | `Model.Generate`、`LegacyToolRegistry`、`replay.Session` 顺序游标 | `recording.Snapshot`，原两张表与 1.0.0 文件 | Inspect、Diff、Eval、Suite、`agentscopetest` |
 | M3 SDK | `Scope.StartRun`、Run 方法、每个 Run 独立的身份索引 | `[]agentscope.ExecutionEvent`，`.SDK()` 存储与 2.0.0 文件 | `ModeReplay` 按身份消费并发调用和流式增量 |
 
-第八至十四层仍记录 M2 的实际入口。M3.3 已提供 [Eino 集成](../../integrations/eino/README.md)。SDK 轨迹分析与 OpenTelemetry 仍属后续范围。 [M3 架构指导](M3架构指导.md) · [M3 设计草案](M3设计草案.md)
+第八至十四层仍记录 M2 的实际入口。M3 已提供 [Eino 集成](../../integrations/eino/README.md)、[离线轨迹分析](../../trace/) 和 [OpenTelemetry 接入](../../observability/otel/README.md)。[M3 架构指导](M3架构指导.md) · [M3 设计草案](M3设计草案.md)
 
 # 第一层：核心领域层（`agentscope/`）
 

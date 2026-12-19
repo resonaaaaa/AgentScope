@@ -8,6 +8,7 @@
 
 | 层次 | 测试对象 | 主要目的 | CI 执行方式 |
 | --- | --- | --- | --- |
+| **OpenTelemetry** | `agentscope/observer_test.go`、`observability/otel`、`examples/otel` | 核对三模式追踪、流式收尾、并发工具来源、指标、隐私与本地 OTLP/HTTP 导出 | `unit` 验证核心观察接口，`otel` 独立运行两个新模块的 vet 和竞态测试，再验证离线示例和五模块工作区。见[接入指南](../observability/otel/README.md) |
 | **Unit Tests** | `agentscope`、`internal/demoagent`、`provider/deepseek`、`recording`、`replay`、`examples/demo`、`internal/storage/mysql`（迁移校验） | 验证领域校验、Agent 循环、协议映射、录制状态机、匹配器、游标与配置解析等局部逻辑与边界条件 | **默认进入 CI**（`unit` job 执行 `go test -count=1 ./...`） |
 | **Replay Tests** | `replay/`（`Session`、`Matcher`、`ReplayModel`、`ReplayToolExecutor`、`ReplayRun`、`Tripwire`） | 验证严格离线重放、请求语义匹配、历史错误恢复、首个偏离保留及真实入口阻断 | **默认进入 CI**（随 `go test -count=1 ./...` 执行，内部使用 `InMemoryRecorder` 或 `httptest.NewTLSServer`） |
 | **Integration Tests** | `internal/storage/mysql`、`test/integration`（MySQL + `httptest` + `recording` + `replay`） | 验证真实 MySQL 8.0 迁移、持久化读写、跨连接池断网重放、偏离矩阵、Tripwire 绕过拦截及损坏录制拒绝 | **需设置 `AGENTSCOPE_MYSQL_TEST_DSN`**；CI 中由 `mysql-integration` job 挂载 `mysql:8.0` 服务执行 |

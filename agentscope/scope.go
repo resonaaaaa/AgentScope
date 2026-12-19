@@ -21,10 +21,11 @@ const (
 // Scope owns its registration state and registry snapshot. Injected resources
 // remain caller-owned and must stay available while runs are active.
 type Scope struct {
-	mu     sync.Mutex
-	state  scopeState
-	config ScopeConfig
-	active map[string]*Run
+	observer Observer
+	mu       sync.Mutex
+	state    scopeState
+	config   ScopeConfig
+	active   map[string]*Run
 }
 
 func missing(dep any) bool {
@@ -38,7 +39,10 @@ func missing(dep any) bool {
 	return false
 }
 
-func NewScope(config ScopeConfig) (*Scope, error) {
+func NewScope(config ScopeConfig) (*Scope, error) { return NewScopeWithObserver(config, nil) }
+
+// NewScopeWithObserver attaches an optional, caller-owned lifecycle observer.
+func NewScopeWithObserver(config ScopeConfig, observer Observer) (*Scope, error) {
 	switch config.Mode {
 	case ModeLive:
 	case ModeRecord:
@@ -53,7 +57,7 @@ func NewScope(config ScopeConfig) (*Scope, error) {
 		return nil, validationError("NewScope", "", ErrInvalidConfig, errors.New("invalid mode"))
 	}
 	config.ToolRegistry = config.ToolRegistry.snapshot()
-	return &Scope{config: config, state: scopeOpen, active: make(map[string]*Run)}, nil
+	return &Scope{observer: observer, config: config, state: scopeOpen, active: make(map[string]*Run)}, nil
 }
 
 func (s *Scope) ToolRegistry() *ToolRegistry {
@@ -103,8 +107,10 @@ func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error) {
 	}
 	r.events.runID = r.id
 	s.active[r.id] = r
+	observer := s.observer
 	s.mu.Unlock()
 
+	r.observeStart(ctx, observer)
 	if r.mode == ModeReplay {
 		events, readErr := reader.Snapshot(ctx, opts.ReplaySourceRunID)
 		if readErr == nil {
@@ -112,11 +118,13 @@ func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error) {
 		}
 		if readErr != nil {
 			s.unregister(r)
+			r.observeEnd("", FailureStageReplayLookup, readErr)
 			return nil, readErr
 		}
 	}
 	if err := r.events.commit(ctx, ExecutionEvent{Kind: EventRunStarted, Payload: payload}, FailureStageStartedRecording); err != nil {
 		s.unregister(r)
+		r.observeEnd("", FailureStageStartedRecording, err)
 		return nil, err
 	}
 	return r, nil
@@ -140,6 +148,7 @@ func (s *Scope) Close() error {
 	s.state = scopeClosing
 	s.active = nil
 	s.config = ScopeConfig{}
+	s.observer = nil
 	s.state = scopeClosed
 	return nil
 }

@@ -3,6 +3,7 @@ package agentscope
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 type operationState uint8
@@ -16,27 +17,34 @@ const (
 )
 
 type operation struct {
-	response ModelResponse
-	start    callStart
-	history  *historicalCall
-	run      *Run
-	id       string
-	ctx      context.Context
-	cleanup  func()
-	state    operationState // protected by run.mu
+	observation *callObservation
+	response    ModelResponse
+	start       callStart
+	history     *historicalCall
+	run         *Run
+	id          string
+	ctx         context.Context
+	cleanup     func()
+	state       operationState // protected by run.mu
 }
 
 var errOperationClosed = errors.New("operation is not running")
 
 // beginOperation reserves an active slot before writing the domain Started event.
 func (r *Run) beginOperation(ctx context.Context, started ExecutionEvent) (*operation, error) {
+	return r.beginCall(ctx, started, CallInfo{})
+}
+
+func (r *Run) beginCall(ctx context.Context, started ExecutionEvent, info CallInfo) (*operation, error) {
 	if ctx == nil || started.Kind == "" {
+		r.reject(info.Kind, RejectInvalid)
 		return nil, validationError("beginOperation", r.id, ErrInvalidConfig, nil)
 	}
 	op := &operation{run: r, id: newID()}
 	r.mu.Lock()
 	if r.state != runOpen {
 		r.mu.Unlock()
+		r.reject(info.Kind, RejectNotOpen)
 		return nil, validationError("beginOperation", r.id, ErrRunNotOpen, nil)
 	}
 	parent := r.parent
@@ -47,6 +55,7 @@ func (r *Run) beginOperation(ctx context.Context, started ExecutionEvent) (*oper
 	stop := context.AfterFunc(parent, func() { cancel(context.Cause(parent)) })
 	op.ctx = child
 	op.cleanup = func() { stop(); cancel(nil) }
+	op.observeStart(info)
 	err := parent.Err()
 	if err == nil {
 		err = child.Err()
@@ -54,9 +63,14 @@ func (r *Run) beginOperation(ctx context.Context, started ExecutionEvent) (*oper
 	if err == nil {
 		started.CallID = op.id
 		err = r.events.commit(child, started, FailureStageStartedRecording)
+		if op.observation != nil && failedWrite(err, FailureStageStartedRecording, op.id) {
+			op.observation.summary.RecordingFailures.Started++
+		}
 	}
 	if err != nil {
+		op.observeFailure(err, FailureStageStartedRecording)
 		op.release(opFailed)
+		op.observation.end()
 		return nil, err
 	}
 	r.mu.Lock()
@@ -80,6 +94,16 @@ func (op *operation) finish(finished ExecutionEvent, executionErr error) error {
 	finished.CallID = op.id
 	err := r.events.commit(ctx, finished, FailureStageFinishedRecording)
 	cancel()
+	if err != nil && op.observation != nil {
+		s := &op.observation.summary
+		if failedWrite(err, FailureStageFinishedRecording, op.id) {
+			s.RecordingFailures.Finished++
+		}
+		if s.FailureStage == "" {
+			s.FailureStage = FailureStageFinishedRecording
+		}
+		s.Outcome = CallFailed
+	}
 	if err != nil || executionErr != nil {
 		op.release(opFailed)
 		return errors.Join(executionErr, err)
@@ -89,6 +113,9 @@ func (op *operation) finish(finished ExecutionEvent, executionErr error) error {
 }
 
 func (op *operation) release(state operationState) {
+	if op.observation != nil {
+		op.observation.summary.EndedAt = time.Now()
+	}
 	op.cleanup()
 	r := op.run
 	r.mu.Lock()

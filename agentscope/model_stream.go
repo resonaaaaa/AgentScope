@@ -6,6 +6,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type StreamingModel interface {
@@ -78,12 +79,21 @@ func (r *Run) StreamModelCall(ctx context.Context, req ModelRequest, model Strea
 	}
 	if err != nil {
 		if !missing(s.source) {
-			s.source.Close()
+			closeErr := s.source.Close()
+			if op.observation != nil {
+				op.observation.summary.CleanupFailed = closeErr != nil
+			}
 		}
-		return nil, ModelCallRef{}, op.finishModel(ModelResponse{}, err, FailureStageModelExecution)
+		err = op.finishModel(ModelResponse{}, err, FailureStageModelExecution)
+		op.observation.end()
+		return nil, ModelCallRef{}, err
 	}
 	s.mu.Lock()
-	s.stop = context.AfterFunc(op.ctx, func() { s.mu.Lock(); defer s.mu.Unlock(); s.terminate(op.ctx.Err(), FailureStageModelStreamRecv) })
+	s.stop = context.AfterFunc(op.ctx, func() {
+		s.mu.Lock()
+		defer s.unlockAndNotify()
+		s.terminate(op.ctx.Err(), FailureStageModelStreamRecv)
+	})
 	s.mu.Unlock()
 	return s, ref, nil
 }
@@ -105,6 +115,18 @@ func terminalError(result *streamResult) error {
 	return io.EOF
 }
 
+// The terminal winner detaches its notification while holding mu. Callbacks
+// see the published result and never hold up another Close or Run.Finish.
+func (s *ModelCallStream) unlockAndNotify() {
+	var notice *callObservation
+	if s.op.observation != nil && s.result.Load() != nil {
+		notice = s.op.observation
+		s.op.observation = nil
+	}
+	s.mu.Unlock()
+	notice.end()
+}
+
 // terminate serializes EOF, cancellation and Close. Recv performs its blocking
 // read outside mu so that closing the provider can interrupt it.
 func (s *ModelCallStream) terminate(err error, stage FailureStage) error {
@@ -113,6 +135,9 @@ func (s *ModelCallStream) terminate(err error, stage FailureStage) error {
 	}
 	s.stop()
 	s.closeErr = s.source.Close()
+	if s.op.observation != nil {
+		s.op.observation.summary.CleanupFailed = s.closeErr != nil
+	}
 	var resp ModelResponse
 	if err == nil {
 		resp, err = s.assembler.complete()
@@ -131,7 +156,7 @@ func (s *ModelCallStream) terminate(err error, stage FailureStage) error {
 
 func (s *ModelCallStream) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndNotify()
 	s.terminate(ErrModelStreamClosed, FailureStageModelStreamRecv)
 	return s.closeErr
 }
@@ -146,7 +171,7 @@ func (s *ModelCallStream) Recv() (Chunk, error) {
 	}
 	chunk, err := s.source.Recv()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndNotify()
 	if done := s.result.Load(); done != nil {
 		return Chunk{}, terminalError(done)
 	}
@@ -166,10 +191,19 @@ func (s *ModelCallStream) Recv() (Chunk, error) {
 	event := encoded(EventModelStreamChunk, chunk)
 	event.CallID = s.op.id
 	if err = s.op.run.events.commit(s.op.ctx, event, FailureStageChunkRecording); err != nil {
+		if s.op.observation != nil && failedWrite(err, FailureStageChunkRecording, s.op.id) {
+			s.op.observation.summary.RecordingFailures.Chunk++
+		}
 		return Chunk{}, s.terminate(err, FailureStageChunkRecording)
 	}
 	if err = s.assembler.apply(chunk); err != nil {
 		return Chunk{}, s.terminate(err, FailureStageResponseAssembly)
+	}
+	if o := s.op.observation; o != nil {
+		if o.summary.DeliveredChunks == 0 {
+			o.summary.FirstChunkAt = time.Now()
+		}
+		o.summary.DeliveredChunks++
 	}
 	return chunk, nil
 }

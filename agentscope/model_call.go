@@ -55,10 +55,11 @@ func validResponse(resp ModelResponse) bool {
 func (r *Run) startModel(ctx context.Context, req ModelRequest, executor any, opts ModelCallOptions, stream bool) (*operation, ModelCallRef, error) {
 	key := string(opts.InvocationKey)
 	if (r.mode != ModeLive && key == "") || strings.TrimSpace(key) != key || (r.mode != ModeReplay && missing(executor)) {
+		r.reject(CallModel, RejectInvalid)
 		return nil, ModelCallRef{}, validationError("ModelCall", r.id, ErrInvalidConfig, nil)
 	}
 	start := callStart{Identity: identity{Kind: "model", Key: key}, Request: &req, Stream: stream}
-	op, err := r.startCall(ctx, start, EventModelCallStarted)
+	op, err := r.startCall(ctx, start, EventModelCallStarted, "")
 	if err != nil {
 		return nil, ModelCallRef{}, err
 	}
@@ -92,6 +93,11 @@ func (op *operation) finishModel(resp ModelResponse, err error, stage FailureSta
 	if err == nil {
 		op.response = copyResponse(resp)
 	}
+	op.observeFailure(err, stage)
+	if err == nil && op.observation != nil && resp.Usage != nil {
+		u := *resp.Usage
+		op.observation.summary.Usage = &u
+	}
 	return op.finish(encoded(EventModelCallFinished, end), err)
 }
 
@@ -113,7 +119,9 @@ func (r *Run) ModelCall(ctx context.Context, req ModelRequest, executor ModelExe
 			err = op.ctx.Err()
 		}
 	}
-	if err = op.finishModel(resp, err, FailureStageModelExecution); err != nil {
+	err = op.finishModel(resp, err, FailureStageModelExecution)
+	op.observation.end()
+	if err != nil {
 		return ModelResponse{}, ModelCallRef{}, err
 	}
 	return resp, ref, nil
