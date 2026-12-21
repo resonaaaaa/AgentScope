@@ -4,7 +4,13 @@ set -euo pipefail
 export GOWORK=off
 root=$(pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+  # Go makes extracted module directories read-only. A non-root runner needs
+  # write permission on their parent directories to unlink the cached files.
+  find "$work" -type d -exec chmod u+w {} +
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
 mod=github.com/resonaaaaa/AgentScope
 v=v0.3.0-rc.1
 sha=$(git rev-parse HEAD)
