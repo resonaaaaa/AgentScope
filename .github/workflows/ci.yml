@@ -141,6 +141,8 @@ jobs:
           grep -q '^--- PASS: TestMySQLCLI ' cli-test.log
           go test -v -count=1 ./examples/custom-agent -run '^TestMySQLSameHistory$' | tee same-history.log
           grep -q '^--- PASS: TestMySQLSameHistory ' same-history.log
+          AGENTSCOPE_RUNTIME_TEST_DSN="$AGENTSCOPE_MYSQL_TEST_DSN" go test -race -v -count=1 ./runtime/... | tee runtime-test.log
+          grep -q '^--- PASS: TestRuntimeMySQL ' runtime-test.log
           go test -v -count=1 ./storage/mysql | tee public-test.log
           grep -q '^--- PASS: TestMySQLPublic ' public-test.log
           (cd examples/eino && GOWORK=off go test -v -count=1 -run '^TestMySQLDemo$' ./...) | tee demo-test.log

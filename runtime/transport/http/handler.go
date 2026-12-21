@@ -1,0 +1,186 @@
+// Package httpapi exposes the owner-scoped Runtime API.
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/resonaaaaa/AgentScope/internal/jsonvalue"
+	"github.com/resonaaaaa/AgentScope/runtime/application"
+	d "github.com/resonaaaaa/AgentScope/runtime/domain"
+)
+
+type ownerKey struct{}
+
+type handler struct{ service *application.Service }
+
+type endpoint func(http.ResponseWriter, *http.Request, string) (int, any, error)
+
+func New(service *application.Service, tokens map[string]string) http.Handler {
+	identities := make(map[string]string, len(tokens))
+	for token, owner := range tokens {
+		if token != "" && owner != "" {
+			identities[token] = owner
+		}
+	}
+	h := handler{service}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/tasks", serve(h.create))
+	mux.HandleFunc("GET /v1/tasks", serve(h.list))
+	mux.HandleFunc("GET /v1/tasks/{id}", serve(h.get))
+	mux.HandleFunc("POST /v1/tasks/{id}/cancel", serve(h.cancel))
+	mux.HandleFunc("GET /v1/tasks/{id}/attempts", serve(h.attempts))
+	mux.HandleFunc("GET /v1/tasks/{id}/events", serve(h.events))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Request-ID", d.NewID())
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		owner := identities[token]
+		if !ok || owner == "" || len(r.Header.Values("Authorization")) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			fail(w, d.ErrUnauthorized)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		defer cancel()
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, ownerKey{}, owner)))
+	})
+}
+
+func classify(err error) (int, error) {
+	for _, v := range []struct {
+		kind   error
+		status int
+	}{
+		{d.ErrTaskNotFound, 404}, {d.ErrInvalidTaskInput, 400}, {d.ErrTaskStateConflict, 409}, {d.ErrIdempotencyConflict, 409}, {d.ErrUnauthorized, 401}, {d.ErrForbidden, 403}, {d.ErrStorageUnavailable, 503},
+	} {
+		if errors.Is(err, v.kind) {
+			return v.status, v.kind
+		}
+	}
+	return 500, d.ErrInternal
+}
+
+func fail(w http.ResponseWriter, err error) {
+	status, kind := classify(err)
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"error": kind.Error(), "request_id": w.Header().Get("X-Request-ID")})
+}
+
+func serve(fn endpoint) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		owner := r.Context().Value(ownerKey{}).(string)
+		code, data, err := fn(w, r, owner)
+		id := r.PathValue("id")
+		if v, ok := data.(d.Task); ok && v.ID != "" {
+			id = v.ID
+		}
+		if err != nil {
+			code, _ = classify(err)
+			fail(w, err)
+		} else {
+			w.WriteHeader(code)
+			json.NewEncoder(w).Encode(data)
+		}
+		slog.Info("runtime request", "request_id", w.Header().Get("X-Request-ID"), "owner_id", owner, "task_id", id, "route", r.Pattern, "status", code)
+	}
+}
+
+func (h handler) create(w http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+	key := r.Header.Get("Idempotency-Key")
+	if keys := r.Header.Values("Idempotency-Key"); len(keys) > 1 || len(keys) == 1 && key == "" {
+		return 0, nil, d.ErrInvalidTaskInput
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+	if err != nil || !utf8.Valid(raw) {
+		return 0, nil, d.ErrInvalidTaskInput
+	}
+	parsed, ok := jsonvalue.Parse(raw, false)
+	obj, isObj := parsed.(map[string]any)
+	if !ok || !isObj {
+		return 0, nil, d.ErrInvalidTaskInput
+	}
+	for k, v := range obj {
+		if k != strings.ToLower(k) || v == nil {
+			return 0, nil, d.ErrInvalidTaskInput
+		}
+	}
+	if value, ok := obj["execution_policy"]; ok {
+		policy, ok := value.(map[string]any)
+		if !ok {
+			return 0, nil, d.ErrInvalidTaskInput
+		}
+		for k, v := range policy {
+			if k != strings.ToLower(k) || v == nil || ((k == "max_attempts" || k == "timeout_seconds") && (v == json.Number("0") || v == json.Number("-0"))) {
+				return 0, nil, d.ErrInvalidTaskInput
+			}
+		}
+	}
+	var req d.Definition
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&req) != nil {
+		return 0, nil, d.ErrInvalidTaskInput
+	}
+	task, created, err := h.service.Create(r.Context(), owner, key, req)
+	code := http.StatusOK
+	if created {
+		code = http.StatusCreated
+	}
+	return code, task, err
+}
+
+func (h handler) get(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+	task, err := h.service.Get(r.Context(), owner, r.PathValue("id"))
+	return 200, task, err
+}
+
+func (h handler) cancel(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+	task, err := h.service.Cancel(r.Context(), owner, r.PathValue("id"))
+	return 200, task, err
+}
+
+func limit(r *http.Request) int {
+	if !r.URL.Query().Has("limit") {
+		return 20
+	}
+	n, err := strconv.Atoi(r.URL.Query().Get("limit"))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func (h handler) list(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+	q := r.URL.Query()
+	page, err := h.service.List(r.Context(), owner, d.TaskStatus(q.Get("status")), q.Get("cursor"), limit(r))
+	return 200, page, err
+}
+
+func (h handler) events(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+	var after uint64
+	if r.URL.Query().Has("after") {
+		n, err := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
+		if err != nil {
+			return 0, nil, d.ErrInvalidTaskInput
+		}
+		after = n
+	}
+	events, err := h.service.Events(r.Context(), owner, r.PathValue("id"), after, limit(r))
+	return 200, map[string]any{"events": events}, err
+}
+
+func (h handler) attempts(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+	attempts, err := h.service.Attempts(r.Context(), owner, r.PathValue("id"))
+	return 200, map[string]any{"attempts": attempts}, err
+}

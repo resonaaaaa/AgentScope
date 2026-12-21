@@ -1,5 +1,7 @@
 # AgentScope 文档索引
 
+[M4.1 Runtime 启动与 HTTP API](../runtime/README.md) · 支持任务创建、查询和取消，执行调度将在后续阶段接入。
+
 [现行架构](architecture/README.md) · [命令指南](guides/README.md) · [实现参考](reference/README.md)
 
 [原生 Go 快速开始](../examples/custom-agent/) · [公共 API](reference/public-api.md) · [M3 验收与发布说明](acceptance/M3验收报告.md)

@@ -1,5 +1,7 @@
 # AgentScope
 
+[M4.1 Runtime 启动与 HTTP API](runtime/README.md) · 支持任务创建、查询和取消，执行调度将在后续阶段接入。
+
 **面向 Go Agent 开发者的执行调试与离线重放平台 | Execution Debugging & Deterministic Replay Platform for Go Agents**
 
 [中文](#中文文档) | [English](#english-documentation)
