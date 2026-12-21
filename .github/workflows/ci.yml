@@ -68,18 +68,10 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 -timeout 240s ./...
-      - name: Test external imports against this checkout
-        env:
-          GOWORK: "off"
+      - name: Verify external source and candidate consumers
         run: |
-          consumer="$(mktemp -d)"
-          cp testdata/consumer/consumer_test.go "$consumer/"
-          cd "$consumer"
-          go mod init example.org/consumer
-          go mod edit -replace github.com/resonaaaaa/AgentScope="$GITHUB_WORKSPACE"
-          go mod edit -replace github.com/resonaaaaa/AgentScope/integrations/eino="$GITHUB_WORKSPACE/integrations/eino"
-          go mod tidy
-          go test -count=1 ./...
+          bash testdata/consumer/verify.sh
+          bash testdata/consumer/cli.sh
       - name: Verify module interoperability
         run: |
           export GOWORK="$RUNNER_TEMP/go.work"
@@ -87,6 +79,30 @@ jobs:
           go vet ./... ./integrations/eino/... ./examples/eino/...
           go test -count=1 ./... ./integrations/eino/... ./examples/eino/...
           go test -race -count=1 -timeout 240s ./... ./integrations/eino/... ./examples/eino/...
+
+  otel:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            observability/otel/go.sum
+            examples/otel/go.sum
+      - name: Test telemetry modules independently
+        run: |
+          for module in observability/otel examples/otel; do
+            (cd "$module" && go vet ./... && go test -race -count=1 -timeout 240s ./...)
+          done
+          (cd examples/otel && go run .)
+      - name: Verify the checked-in workspace
+        env:
+          GOWORK: "auto"
+        run: |
+          go test -count=1 ./... ./integrations/eino/... ./examples/eino/... ./observability/otel/... ./examples/otel/...
 
   mysql-integration:
     runs-on: ubuntu-latest
@@ -123,6 +139,8 @@ jobs:
           grep -q '^--- PASS: TestMySQLListRuns ' replay-test.log
           go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$' | tee cli-test.log
           grep -q '^--- PASS: TestMySQLCLI ' cli-test.log
+          go test -v -count=1 ./examples/custom-agent -run '^TestMySQLSameHistory$' | tee same-history.log
+          grep -q '^--- PASS: TestMySQLSameHistory ' same-history.log
           go test -v -count=1 ./storage/mysql | tee public-test.log
           grep -q '^--- PASS: TestMySQLPublic ' public-test.log
           (cd examples/eino && GOWORK=off go test -v -count=1 -run '^TestMySQLDemo$' ./...) | tee demo-test.log

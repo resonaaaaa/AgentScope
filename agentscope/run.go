@@ -18,18 +18,19 @@ const (
 
 // Run coordinates a single execution. The lifecycle lock never spans recording.
 type Run struct {
-	mode    Mode
-	history *replaySession
-	used    map[identity]bool
-	models  map[string]*modelRecord
-	id      string
-	scope   *Scope
-	parent  context.Context
-	options RunOptions
-	mu      sync.Mutex
-	state   runState
-	active  map[string]*operation
-	events  eventCommitter
+	observation RunObservation
+	mode        Mode
+	history     *replaySession
+	used        map[identity]bool
+	models      map[string]*modelRecord
+	id          string
+	scope       *Scope
+	parent      context.Context
+	options     RunOptions
+	mu          sync.Mutex
+	state       runState
+	active      map[string]*operation
+	events      eventCommitter
 }
 
 func (r *Run) ID() string { return r.id }
@@ -72,5 +73,6 @@ func (r *Run) Finish(ctx context.Context, outcome RunOutcome) error {
 	r.events.recorder = nil
 	r.mu.Unlock()
 	r.scope.unregister(r)
+	r.observeEnd(outcome.Status, FailureStageRunFinish, err)
 	return err
 }

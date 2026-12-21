@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/cloudwego/eino v0.9.24
 	github.com/eino-contrib/jsonschema v1.0.3
-	github.com/resonaaaaa/AgentScope v0.0.0
+	github.com/resonaaaaa/AgentScope v0.3.0-rc.1
 )
 
 require (

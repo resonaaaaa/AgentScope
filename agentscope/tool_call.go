@@ -21,30 +21,34 @@ func (r *Run) ExecuteTool(ctx context.Context, ref ModelCallRef, call ToolCall, 
 	record := r.models[ref.callID]
 	if ref.runID != r.id || record == nil || record.state != opSucceeded {
 		r.mu.Unlock()
+		r.reject(CallTool, RejectInvalid)
 		return ToolExecutionResult{}, ErrInvalidModelCallRef
 	}
 	source, resp := record.source, record.response
 	r.mu.Unlock()
 	request := ToolCallRequest{call.Name, slices.Clone(call.Arguments)}
 	if !matchesDeclaration(resp, call.ID, request) {
+		r.reject(CallTool, RejectInvalid)
 		return ToolExecutionResult{}, ErrToolCallMismatch
 	}
-	return r.execute(ctx, identity{Kind: "tool", Origin: ToolCallOriginModel, SourceModelCallID: source, ToolCallID: call.ID}, request, exec)
+	return r.execute(ctx, identity{Kind: "tool", Origin: ToolCallOriginModel, SourceModelCallID: source, ToolCallID: call.ID}, request, exec, ref.ID())
 }
 
 func (r *Run) ExecuteToolDirect(ctx context.Context, key ToolInvocationKey, call ToolCallRequest, exec ToolExecutor) (ToolExecutionResult, error) {
 	if strings.TrimSpace(string(key)) == "" || strings.TrimSpace(string(key)) != string(key) {
+		r.reject(CallTool, RejectInvalid)
 		return ToolExecutionResult{}, ErrInvalidToolCall
 	}
 	call.Arguments = slices.Clone(call.Arguments)
-	return r.execute(ctx, identity{Kind: "tool", Origin: ToolCallOriginDirect, Key: string(key)}, call, exec)
+	return r.execute(ctx, identity{Kind: "tool", Origin: ToolCallOriginDirect, Key: string(key)}, call, exec, "")
 }
 
-func (r *Run) execute(ctx context.Context, id identity, call ToolCallRequest, exec ToolExecutor) (ToolExecutionResult, error) {
+func (r *Run) execute(ctx context.Context, id identity, call ToolCallRequest, exec ToolExecutor, source string) (ToolExecutionResult, error) {
 	if strings.TrimSpace(call.Name) == "" || !objectJSON(call.Arguments) || (r.mode != ModeReplay && missing(exec)) {
+		r.reject(CallTool, RejectInvalid)
 		return ToolExecutionResult{}, ErrInvalidToolCall
 	}
-	op, err := r.startCall(ctx, callStart{Identity: id, Name: call.Name, Arguments: call.Arguments}, EventToolCallStarted)
+	op, err := r.startCall(ctx, callStart{Identity: id, Name: call.Name, Arguments: call.Arguments}, EventToolCallStarted, source)
 	if err != nil {
 		return ToolExecutionResult{}, err
 	}
@@ -61,7 +65,12 @@ func (r *Run) execute(ctx context.Context, id identity, call ToolCallRequest, ex
 	if err == nil {
 		end.Result = &result
 	}
+	op.observeFailure(err, FailureStageToolExecution)
+	if err == nil && result.Error != nil && op.observation != nil {
+		op.observation.summary.Outcome = CallBusinessError
+	}
 	err = op.finish(encoded(EventToolCallFinished, end), err)
+	op.observation.end()
 	if err != nil {
 		return ToolExecutionResult{CallID: op.id}, err
 	}

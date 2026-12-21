@@ -1,19 +1,19 @@
 # AgentScope 核心类型与实现参考
 
-**2026-12-19 参考入口**　十四层结构和锚点保留。新增的只读事件、Trace、公共存储和分析入口见[实现参考](../reference/README.md)。
+新项目可先看 [SDK 公共契约](../reference/public-api.md) 和 [运行示例](../guides/README.md)。本文沿调用链解释各类型保存的证据、资源归属和失败边界。
 
 AgentScope 按模型和工具的调用边界记录执行过程。一次 Run 先由 Agent 组织请求，经过组装层选定的 Provider 或替代实现。录制模式把每次调用的起止事件与 Run 结果写入存储。M3 SDK 按调用身份重放。原有的 Replay 依照事件序列验证当前执行，Inspect 将事件合成可查看的 Step，Diff 比较两份 Trace，Evaluator 对单条 Trace 执行规则并定位违规或证据缺口。
 
 本文按依赖关系说明 AgentScope 的核心类型、接口和实现约定，涵盖 M1 的执行、录制与重放，M2.1 的 Run 查询、快照与轨迹检查，M2.2 的轨迹比较，M2.3 的确定性评估，以及 M2.4 的回归测试。第十一层说明 Diff，第十二层说明 CLI 的来源装配和报告输出，第十三层说明规则编译、证据判定与评估结果，第十四层说明 Suite 与 Go Testing Helper。 [M1 设计草案](./M1设计草案.md) · [M2 设计草案](./M2设计草案.md) · [测试说明](../testing.md)
 
-**M3.2 接入说明**　M3.1 引入 Scope 和 Run。M3.2 将同步模型、流式模型、模型声明工具和直接工具调用接入同一 Run。Agent 仍控制循环、并发调度和结束时机。下表按实际读写类型选择入口。 [架构指导](./M3架构指导.md) · [M3 设计草案](./M3设计草案.md) · [里程碑三](../milestones/里程碑三-通用%20Go%20Agent%20基础设施%20SD.md)
+**两条执行路径**　M3.1 引入 Scope 和 Run。M3.2 将同步模型、流式模型、模型声明工具和直接工具调用接入同一 Run。Agent 仍控制循环、并发调度和结束时机。下表按实际读写类型选择入口。 [架构指导](./M3架构指导.md) · [M3 设计草案](./M3设计草案.md) · [里程碑三](../milestones/里程碑三-通用%20Go%20Agent%20基础设施%20SD.md)
 
 | 使用场景 | 执行与重放 | 事件和持久化 | 下游入口 |
 | --- | --- | --- | --- |
 | 既有 Demo 与 M2 回归 | `Model.Generate`、`LegacyToolRegistry`、`replay.Session` 顺序游标 | `recording.Snapshot`，原两张表与 1.0.0 文件 | Inspect、Diff、Eval、Suite、`agentscopetest` |
-| M3 SDK | `Scope.StartRun`、Run 方法、每个 Run 独立的身份索引 | `[]agentscope.ExecutionEvent`，`.SDK()` 存储与 2.0.0 文件 | `ModeReplay` 按身份消费并发调用和流式增量 |
+| M3 SDK | `Scope.StartRun`、Run 方法、每个 Run 独立的身份索引 | `[]agentscope.ExecutionEvent`，`storage/memory`、`storage/mysql` 与 2.0.0 文件 | `ModeReplay`、`trace.FromEvents`、`Describe`、`Align`、`CheckBudget` 和 Trace Suite |
 
-第八至十四层仍记录 M2 的实际入口。M3.3 已提供 [Eino 集成](../../integrations/eino/README.md)。SDK 轨迹分析与 OpenTelemetry 仍属后续范围。 [M3 架构指导](M3架构指导.md) · [M3 设计草案](M3设计草案.md)
+M3.3 的 Eino 适配见第二层，M3.4 的公共存储和事件读取见第五、八层，统一轨迹的投影和分析见第十至十四层。M3.5 的观测接口见第一层。M3.6 的[外部消费用例](../../testdata/consumer/)覆盖独立项目可导入的接口。下文用 v1 和 v2 区分两代历史，分别对应 1.0.0 和 2.0.0 快照。
 
 # 第一层：核心领域层（`agentscope/`）
 
@@ -35,9 +35,20 @@ flowchart TD
     F -->|无需工具| J
     J -->|继续| B
     J -->|结束| K["等待所有操作收尾，再提交 Run.Finish"]
+    X["NewScopeWithObserver"] --> Y["RunObservation"] --> Z["CallObservation"]
 ```
 
-## Scope 和 Run 的生命周期（M3.1～M3.2）
+## 观测接口与 Run 的生命周期
+
+[Observer](../../agentscope/observer.go) 在 Run 和调用登记时接收标量信息。应用将 [asotel.New](../../observability/otel/observer.go) 创建的观察器传给 `NewScopeWithObserver`。原生 Go 和 Eino 经过同一组 Run 方法，旧版顺序装饰器不触发这些回调。
+
+1. `Observer.StartRun` 返回 `RunObservation`。Run Span 继承入站上下文。已登记的调用通过 `StartCall` 取得执行上下文和 `CallObservation`，新增追踪信息时必须保留原有取消信号和期限。
+2. 模型与工具都是 Run 的子 Span。声明工具用 Link 指向来源模型，直接工具没有这条关联。并发工具可独立结束。登记前被拒绝的调用只计入 `agentscope.call.rejections`。即使 Run 已结束，竞争失败的调用仍可能触发 `Reject`，因此观察器要并发安全、及时返回，不能重入 Run。
+3. 调用与 Run 各自用 `End` 提交摘要。业务结果和录制提交结果分别读取。Replay 产生本次执行的 Span，统计线上耗时时要排除 replay 模式。ID 只进入 Span 属性，[指标](../../observability/otel/metrics.go)不使用调用键、工具名或原始载荷。
+
+应用负责传播、采样和导出。等所有 Run 结束后关闭 Scope，再限时刷新并关闭遥测 Provider。需要离线重放时还要检查导出器是否联网。见[本地与 OTLP 示例](../../observability/otel/README.md)。
+
+## Scope 和 Run 的生命周期
 
 ```go
 type ScopeConfig struct {
@@ -57,6 +68,7 @@ type RunOutcome struct {
 type RunError struct { Code, Message string }
 
 func NewScope(config ScopeConfig) (*Scope, error)
+func NewScopeWithObserver(config ScopeConfig, observer Observer) (*Scope, error)
 func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error)
 func (s *Scope) ToolRegistry() *ToolRegistry
 func (s *Scope) Close() error
@@ -79,7 +91,7 @@ Scope 可并发承载多个 Run。`StartRun` 在锁内登记，再在锁外写�
 
 这里的 `agentscope.Run` 管理一次执行，`recording.Run` 则是第四层中的旧版录制数据。SDK 的 `RunOutcome` 只含 `succeeded`、`failed` 或 `cancelled` 及可选错误。模型响应与工具结果分别保存在对应调用的事件内。
 
-## 模型、流与工具调用（M3.2）
+## 模型、流与工具调用
 
 ```go
 type ModelInvocationKey string
@@ -126,7 +138,7 @@ func (s *ModelCallStream) Result() (ModelResponse, error)
 func (s *ModelCallStream) Close() error
 ```
 
-草案第 7.2 节列出的 `ModelStreamChunk`、`ModelStreamDelta` 在当前代码中实际导出为 `Chunk`、`ChunkDelta`。`assembler` 为包内类型。函数适配器有 `ModelExecutorFunc` 和 `StreamingModelFunc`。调用方应读到终态或主动 Close，否则该 Operation 会占用活动名额。 [组装器](../../agentscope/assembler.go)
+`Chunk` 和 `ChunkDelta` 分别是模型调用和流式模型的块和增量数据。
 
 1. 单个流同时只允许一个 Recv。重叠读取返回 `ErrConcurrentStreamRecv`。阻塞读取在终态锁外进行，底层 Close 须能解除阻塞。
 2. Record 先提交 `model_stream_chunk`，再执行组装，成功后才把 Chunk 交给 Agent。若组装拒绝该块，事件中仍有原始证据。组装器先暂存本块所有工具变化，任一索引冲突时保留此前已接受的前缀。
@@ -466,7 +478,18 @@ flowchart TD
     F -->|是| I["LegacyToolRegistry 执行工具"]
     I -->|结果为合法 JSON| J["追加助手消息和带 ToolCallID 的工具消息"]
     J --> B
+    X["Eino Context 中的 Run 和模型键"] --> Y["ChatModel"] --> Z["携带 ModelCallRef 的消息"] --> W["ToolsNode"]
 ```
+
+## Eino 如何延续同一次调用
+
+[独立适配模块](../../integrations/eino/README.md)把 Graph 中的模型和工具节点接入 SDK。应用在图外创建并结束 Run，用 `ContextWithRun` 让节点共享它。每轮调用前用 `ContextWithModelInvocationKey` 设置稳定的分支和轮次键。重试或进入下一轮时，需要区分新的调用与同一次历史匹配。
+
+[NewChatModel](../../integrations/eino/model.go) 将消息和工具定义转为 SDK 请求。响应携带当前 Run 产生的 `ModelCallRef`。流式消费时要保留末段的引用信息，合并消息时若只拼接正文，后续节点就无法证明声明来自哪一次模型调用。Replay 会生成新引用，不能把录制时序列化的旧引用交给当前 Run。
+
+[NewToolsNode](../../integrations/eino/tool_node.go) 构造时固定同步 InvokableTool 列表。`ToolsFromRegistry` 可把 SDK 工具与原生工具放在同一节点。取节点的 `ToolInfos()` 交给模型的 `WithTools`，使可声明和可执行的工具一致。Registry 增补工具后要重建节点并重新绑定。并发完成时按声明 ID 关联结果，完成先后不决定调用身份。
+
+当前适配支持文本、标准函数工具、基础 Usage 和可往返转换的 Schema。无法无损转换的选项和消息会报错。详见[接入限制](../../integrations/eino/docs/limitations.md)和[工具接线](../../integrations/eino/docs/tool-integration.md)。
 
 本层的单工具约束来自 `demoagent` 的循环。M3.2 的 Agent 可以自行并发执行一条响应中的多项声明。每个 goroutine 传入同一份 `ModelCallRef` 和各自的 `ToolCall`，等待全部执行结束后，再用各声明的 ID 对应工具消息。`ToolExecutionResult.CallID` 用于查找执行事件，回填消息时仍使用模型给出的 `ToolCall.ID`。
 
@@ -527,7 +550,7 @@ flowchart TD
     G -->|提前断开| J["返回读取错误"]
 ```
 
-## 同步与流式适配（M3.2）
+## 同步与流式适配
 
 ```go
 func (a *Adapter) Call(ctx context.Context, req agentscope.ModelRequest) (agentscope.ModelResponse, error)
@@ -639,7 +662,7 @@ flowchart TD
     R -->|运行开始与结束| S
 ```
 
-## SDK 的事件契约与提交顺序（M3.1～M3.2）
+## SDK 的事件契约与提交顺序
 
 ```go
 type Recorder interface {
@@ -850,9 +873,21 @@ flowchart TD
     E -->|下一序号且仍可写| I["插入 sdk_events 并更新 sdk_runs"]
     I --> J["提交事务"]
     J -->|提交结果未知| K["提交器用同一事件再确认一次"]
+    X["storage/mysql.Store"] --> C
 ```
 
-## SDK 的独立表与事务（M3.1～M3.2）
+## 公共 Store 和连接池归属
+
+应用导入 [storage/mysql](../../storage/mysql/store.go)。同一个 Store 实现 `agentscope.Recorder` 和 `SnapshotReader`。下面的 `Recorder.SDK()` 属于仓库内部的事务实现。
+
+| 构造方式 | 连接池由谁管理 | 关闭顺序 |
+| --- | --- | --- |
+| `mysql.New(db)` | 应用借出已有池 | 等 Run 完成，关闭 Scope，再关闭 Store，最后由应用关闭池 |
+| `mysql.Open(ctx, dsn)` | Store 创建并验证自己的池 | 关闭 Scope 后关闭 Store，由 Store 释放池 |
+
+`Store.Close` 等待进行中的操作结束，关闭后访问返回 `ErrClosed`。建表由部署方显式执行 `MigrateUp`。[迁移源](../../storage/mysql/migrations/)保留 001–003。应用回退时保留 003 的表，执行 down 会丢失 SDK 历史。
+
+## SDK 的独立表与事务
 
 `(*mysql.Recorder).SDK()` 返回复用连接池的 `*SDKStore`。部署 SDK 存储时需应用 [003_sdk.up.sql](../../storage/mysql/migrations/003_sdk.up.sql)。[回滚脚本](../../storage/mysql/migrations/003_sdk.down.sql) 对应这两张表。原有 Run 查询沿用本层后文的表结构。
 
@@ -1172,7 +1207,7 @@ flowchart TD
     K --> L["核对运行结果与游标耗尽"]
 ```
 
-## SDK 按调用身份重放（M3.2）
+## SDK 按调用身份重放
 
 假设 Agent 并发请求两份计划，输入相同，键分别为 `plan-a` 和 `plan-b`。录制时 A 先开始，B 先完成。重放时 B 可以先发起，仍会取到 B 的结果。Sequence 保留写入顺序，CallID 连接同一次执行的事件，逻辑身份负责跨 Run 找到对应调用。后文 `replay.Session` 的顺序游标仍用于原有 Demo。
 
@@ -1445,9 +1480,26 @@ flowchart TD
     E --> H
     G --> H
     H --> I["按模式输出回答、Run ID 或诊断"]
+    X["examples/custom-agent"] --> Y["Record 写入 v2 文件"] --> Z["Replay 调整工具顺序"]
 ```
 
-`examples/demo` 仍为 `demoagent` 装配旧版模型和工具装饰器。要查看 M3.2 的接入示例，可从 [TestSDKAgent](../../test/integration/sdk_test.go) 跟踪 Live、Record 和 Replay。测试在同一声明上发起八次并发执行，检查只有一次成功，并单独验证改写参数空白会触发 `ErrToolCallMismatch`。同文件的 `TestSDKInterleaved` 与 `TestSDKStreamFailureReplay` 分别覆盖交错事件和流式失败重放。
+## 用两轮调用核对重放身份
+
+[custom-agent](../../examples/custom-agent/) 使用本地执行器。先观察最小生命周期，再录下两轮模型调用，最后改变工具调度顺序。以下命令从仓库根目录运行。
+
+```sh
+go run ./examples/custom-agent -lifecycle
+go run ./examples/custom-agent -record baseline.json
+go run ./examples/custom-agent -registry -reverse -record candidate.json
+go run ./examples/custom-agent -replay baseline.json -reverse
+go run ./cmd/agentscope diff sdk-snapshot baseline.json sdk-snapshot candidate.json --json
+```
+
+录制文件采用排他创建，复跑时请换新文件名。第二份录制改用 Registry，让右侧工具先结束。重放第一份文件时应看到 `answer=1,4 frames=3 model_exec=0 tool_exec=0`，即保留回答与帧数，两个执行器的实际调用次数都为零。
+
+最小路径只有 Run 起止两个事件。完整示例的两次模型调用和两次工具调用各贡献一对起止事件，另有三个流式帧，加上 Run 起止共 13 个事件。反序重放时，工具仍归属于同一个来源模型和各自的声明。第十一层解释如何区分顺序变化与结果变化。
+
+`examples/demo` 仍为 `demoagent` 装配旧版模型和工具装饰器。要查看 SDK 的集成测试，可从 [TestSDKAgent](../../test/integration/sdk_test.go) 跟踪 Live、Record 和 Replay。测试在同一声明上发起八次并发执行，检查只有一次成功，并单独验证改写参数空白会触发 `ErrToolCallMismatch`。同文件的 `TestSDKInterleaved` 与 `TestSDKStreamFailureReplay` 分别覆盖交错事件和流式失败重放。
 
 `examples/demo` 提供可实际运行的装配示例。默认录制模式把模型名、系统提示和执行参数编码成 `demoAgentSnapshot`，作为 Run 配置写入数据库。之后用同一配置路径构造 Replay Agent，先比较历史配置，再匹配模型与工具调用。实际与历史之间的差别可以在进入 Agent 循环前或首次异常调用处被发现。 [示例入口](../../examples/demo/main.go) · [重放协调](../../replay/runner.go)
 
@@ -1517,9 +1569,26 @@ flowchart TD
     H --> I["Snapshot 按 Run ID 读取并校验事件"]
     I --> J["ExecutionEvent 序列"]
     J --> K["SDK Replay 或 2.0.0 文件导出"]
+    J --> X["ReadEvents"] --> Y["EventView 序列"]
 ```
 
-## SDK 只读历史与内存存储（M3.1～M3.2）
+## 读取 SDK 历史的两种粒度
+
+新项目可用 [memory.New](../../storage/memory/store.go) 创建进程内存储，或使用第五层的 MySQL Store。`Snapshot(ctx, id)` 取得原始事件。需要查单帧、失败阶段或声明来源时，调用 [agentscope.ReadEvents](../../agentscope/event_view.go)。需要跨事件合并调用时，直接使用第十层的 `trace.FromEvents`。[storage/query](../../storage/query/query.go) 保留 v1 列表查询，不能用它枚举 SDK 历史。
+
+`ReadEvents(runID, events)` 先用 `indexHistory` 校验整段输入，再按原序返回独立的 `[]EventView`。调用过程中不要并发修改输入。校验通过只说明已有记录符合历史约束，是否收到了所有结束事件另行判断。
+
+| 视图字段 | 读取方式 |
+| --- | --- |
+| EventID、RunID、CallID、Kind、Sequence、At | 用 Sequence 定位事件，用 CallID 关联调用内的开始、帧和结束 |
+| Options、Outcome | 分别在 Run 开始和结束时读取 |
+| ModelKey、Stream、Request、Chunk、Response | 按事件种类取请求、单个增量或最终响应 |
+| Origin、ToolKey、SourceModelCallID、ToolCallID | 区分直接调用与模型声明，沿来源调用回查模型 |
+| Name、Arguments、Result、Failure | 保留工具原始数据。EventFailure 提供 Stage、Kind 和 Code |
+
+返回值包含未脱敏证据。需要展示时使用受保护的报告，避免把整个视图序列化到日志。
+
+## SDK 只读历史与内存存储
 
 `recording.InMemoryRecorder.SDK()` 返回 `*recording.SDKMemory`，同时实现第四层的 `agentscope.Recorder` 与 `agentscope.SnapshotReader`。多次获取的适配器共享原 Recorder 的锁和 SDK 事件集合。旧版 `recording.Snapshot` 及 Run 列表另行维护，因此按 ID 读 SDK 历史时应使用 `.SDK().Snapshot(ctx, id)`。 [内存实现](../../recording/sdk_memory.go)
 
@@ -1682,9 +1751,10 @@ flowchart TD
     J --> K["写入 2.0.0 Envelope"]
     K --> L["LoadSDKSnapshot 核对摘要、编码和历史"]
     L --> M["SDKSnapshot 作为 Replay 来源"]
+    M --> X["trace.FromEvents 读取分析证据"]
 ```
 
-## SDK 快照文件 2.0.0（M3.2）
+## SDK 快照文件 2.0.0
 
 ```go
 const SDKSchemaVersion = "2.0.0"
@@ -1700,7 +1770,7 @@ func (s *SDKSnapshot) Snapshot(ctx context.Context, id string) ([]agentscope.Exe
 
 **导入。** `LoadSDKSnapshot` 限长读取，检查格式与版本，按格式、版本和 Payload 核验 SHA-256。解析事件后重新编码整个 Envelope，与去掉首尾空白的输入逐字节比较。因此重新缩进文件也可能导致 `ErrInvalidFile`。随后调用 `ValidateEvents` 检查跨事件关系。`SDKSnapshot.Snapshot` 请求的 ID 必须与文件内 RunID 一致，否则返回 `ErrReplayIntegrity`。每次成功读取都复制事件及其载荷。
 
-**下游范围。** 当前 2.0.0 文件可直接用作 SDK Replay 来源。下文的 Diagnostic Export、Inspect、Diff、Eval、Suite 和 Go Testing Helper 仍按 M2 数据结构工作。SDK 文件入口目前只提供 ReplaySnapshot。
+**下游范围。** `LoadSDKSnapshot` 读出的历史可交给 SDK 重放，也可经 `trace.FromEvents` 用于检查、同版比较、预算评估和回归。读取历史无需执行模型或工具。v2 只有 ReplaySnapshot 格式，下面的 Diagnostic Export 和路径脱敏规则适用于 v1。
 
 把录制保存为文件时，需要保留来源和内容完整性。Replay Snapshot 带着原始业务值，可以用于重放或比较。Diagnostic Export 记录经脱敏和截断后留下的视图，用于离线检查。两种文件经过解码以后都包含 `recording.Snapshot`，所以 `LoadedSnapshot` 还要把 `Format` 和诊断处理记录一起交给消费方。这样，重放和 Diff 能明确识别可用于语义校验的来源。 [文件读写与来源标识](../../snapshotfile/v1_file.go) · [文件 Replay](../../replay/file.go) · [Diff 输入校验](../../diff/input.go)
 
@@ -1955,7 +2025,21 @@ flowchart TD
     H --> K
     K --> L["Report：来源记录与本次展示处理记录"]
     L --> M["CLI 文本或 JSON 输出"]
+    X["ReadEvents"] --> Y["trace.FromEvents"] --> Z["Describe 生成 Timeline"]
+    W["v1 Snapshot"] --> V["trace.FromSnapshot"] --> Z
 ```
+
+## 从两代历史得到 trace.Trace
+
+[统一投影](../../trace/projection.go)保留版本和原始位置。v1 用 `FromSnapshot` 保留旧 Run 信息，v2 用 `FromEvents` 经只读事件接口恢复调用。一个 Step 用 Start 和可缺失的 End 标记边界。流式帧按原序留在所属模型步骤内，各有自己的 Sequence。工具步骤可沿 SourceModelCallID 回到模型，DeclarationIndex 指向响应中的声明位置。
+
+`Trace.Complete()` 要求有 Run 结束、所有已开始的步骤都已闭合，v1 还要求 RecordingStatus 完整。因此业务失败也可能拥有完整证据。反过来，看到某次模型成功也不足以推断整个 Run 已完成。
+
+[Describe](../../analysis/inspect/sdk.go) 把原始轨迹转换成 Timeline。Call 的 Start、End、Source 和 Frames 使用源内序号。没有结束的调用显示 pending，工具业务错误显示 business_error，执行失败显示 failed 并保留可用的阶段。流没有最终响应时，先拼接帧文本再做凭据保护和截断，避免分散在相邻帧里的密钥漏检。调用方应传入已知凭据。
+
+[UsageSummary](../../trace/usage.go) 用 Calls 保存每次模型调用的 Start、FinalAt、FrameAt 和 Conflict。有效终值进入 Confirmed。缺少有效终值时 Missing 增加，可信的单帧用量可计入 Observed。重复的 Usage 帧或帧与终值不同会留下冲突标记。负数、溢出等异常还会影响 Invalid。汇总覆盖状态分为 complete、partial 和 unavailable。第十三层用 Confirmed 判断是否已超限。
+
+以下 `inspect.Trace` 和 `TraceSummary` 是 v1 的报告类型。[analysis/inspect](../../analysis/inspect/v1.go) 保留原有 Build 入口。
 
 ## Trace 与 Step（`inspect/trace.go`）
 
@@ -2096,7 +2180,7 @@ inspect/trace_test.go — 交错与未完成调用、时间、Usage 及展示保
 
 两次录制之间没有共享的调用 ID，序号也只能在各自的 Run 内定位。如果候选多执行了一次工具调用，直接用行号比较会让后续步骤成批错位。因此 `diff.Compare` 先找出两个执行序列中能对应的步骤，再核对输入、响应和已观测状态。出现录制缺口时，它还要判断哪些单侧步骤可以确认为增删，哪些只能说明对侧没有观察到。
 
-比较入口接收两份内存中的 `inspect.Trace`。文件和 MySQL 各自负责读取，由调用方转为统一的输入结构。这样，测试可以直接给出两条轨迹来验证对齐规则，CLI 的四种来源组合也可以共用同一套报告生成逻辑。 [比较入口](../../diff/compare.go) · [CLI 来源装配](../../cmd/agentscope/diff.go)
+v1 比较入口接收两份内存中的 `inspect.Trace`。文件和 MySQL 各自负责读取，由调用方转为统一的输入结构。这样，测试可以直接给出两条轨迹来验证对齐规则，CLI 的四种来源组合也可以共用同一套报告生成逻辑。 [比较入口](../../diff/compare.go) · [CLI 来源装配](../../cmd/agentscope/diff.go)
 
 ```mermaid
 flowchart TD
@@ -2110,7 +2194,22 @@ flowchart TD
     H --> I["沿配对路径比较 Steps、指标与单侧位置"]
     I --> J["DiffReport"]
     J --> K["CLI 文本或 JSON"]
+    X["两条 v2 Trace"] --> Y["按调用身份建立索引"] --> Z["Align 返回 Pair 序列"]
 ```
+
+## v2 如何区分调用身份和执行顺序
+
+[Align](../../analysis/diff/sdk.go) 为两侧各建一份索引。Pair.Left 和 Right 保存各自的开始序号。模型按 ModelKey 配对，直接工具按 ToolKey 配对。声明工具先用 SourceModelCallID 在本侧找到父模型，再以父模型的 ModelKey 和 ToolCallID 跨侧配对。不同轮次复用同一个声明 ID 时，父模型键把它们分开。
+
+| Match | 如何解读 |
+| --- | --- |
+| stable | 身份一致才比较 input、result、error、declaration_position 和 frames。工具参数和输出按字节比较，帧按数量及逐帧内容比较 |
+| candidate | 声明 ID 改变时，若同一父模型下声明位置相同、名称和参数字节相符、两侧各自唯一且不占用稳定配对，可列为候选 |
+| ambiguous | 上述名称和参数在声明中重复，无法确认对应项 |
+| left_only、right_only | 只在一侧找到，需结合历史完整性解释 |
+| unknown | 缺少可用键或输入版本不适用 |
+
+例如两个工具先后开始，第二个先完成。只交换结束顺序不会触发 Reordered，它比较稳定配对在两侧开始序列中的下标。若模型最终文本相同但分帧不同，仍可报告 frames。候选配对不能证明相等，也不会改变 Replay 的消费状态。下文的 [Compare](../../analysis/diff/v1.go) 处理 v1。
 
 ## 比较入口与输入校验
 
@@ -2554,9 +2653,29 @@ flowchart TD
     J --> M
     K --> M
     G --> M
+    B --> X["sdk-run 或 sdk-snapshot"] --> Y["投影后检查、同版比较或预算评估"]
+    B --> Z["test --trace-suite 按案例选择来源"]
 ```
 
-本层所列文件命令使用 M2 Loader。调试 M3.2 的 `sdk_events` 或 2.0.0 文件时，应分别使用第五层的 `SDKStore.Snapshot` 或第九层的 `LoadSDKSnapshot`。CLI 的 旧版来源选项不会自动切换到 SDK 存储。
+## 以来源选择读取入口
+
+| 命令 | v1 的 run、snapshot | v2 的 sdk-run、sdk-snapshot |
+| --- | --- | --- |
+| inspect | Build 和展示保护，允许诊断文件 | Describe 输出时间线 |
+| diff | Compare 比较两份原始历史 | Align 比较两份 SDK 历史 |
+| eval | 解析完整规则集 | 解析非负预算上限 |
+| test | 原 Suite 或 Trace Suite | Trace Suite |
+
+[SDK 来源解析](../../cmd/agentscope/sdk_source.go)按指定种类读数据库或文件。[Diff](../../cmd/agentscope/sdk_diff.go) 要求两侧版本一致。跨版本预算按案例独立判定。`runs` 和 `export` 仍只支持 v1。下列示例使用仓库样本，最后一条包含证据不完整的案例。
+
+```sh
+go run ./cmd/agentscope inspect sdk-snapshot testdata/snapshots/v2-sync.json --json
+go run ./cmd/agentscope diff sdk-snapshot testdata/snapshots/v2-sync.json sdk-snapshot testdata/snapshots/v2-sync.json --json
+go run ./cmd/agentscope eval sdk-snapshot testdata/snapshots/v2-sync.json --rules testdata/evaluate/sdk-budget.json
+go run ./cmd/agentscope test --trace-suite testdata/regression/trace-suite.json --json
+```
+
+下文的 Loader、Diagnostic Export 和完整规则集属于 v1 路径。SDK 来源由独立的解析入口处理。
 
 `cmd/agentscope` 处理已有数据。排查一次差异时，先用 `runs` 按时间和运行状态定位两条录制，再用 `diff` 得到分歧所在的 Step。报告中的 Run ID 与 Sequence 可以回到 `inspect` 查找已有明细。需要跨环境比较时，`export` 可以把一个数据库 Run 导出为 Replay Snapshot。启动新 Run 或执行重放仍走第七层的 `examples/demo`。
 
@@ -2706,9 +2825,26 @@ flowchart TD
     J --> L
     K --> L
     L --> M["EvalResult 汇总通过数与问题数"]
+    X["trace.Trace 和 Budget"] --> Y["统计 Started 和 Confirmed"] --> Z["Verdict"]
 ```
 
-评估只读一条原始 `inspect.Trace`。例如，要验证某个输入是否会触发超时，可以同时断言 `failed`、`timeout` 和 `context.deadline_exceeded`。三条都符合时，Run 执行失败而评估通过。评估器不访问数据库、不运行 Agent，也不消费 Replay 游标。
+## Trace 预算如何处理证据缺口
+
+[CheckBudget](../../analysis/evaluate/budget.go) 接受统一轨迹和 Budget。三个可选字段都是指针，省略表示不检查，零表示上限为零。空预算或负数返回 error。CLI 在加载历史前拒绝无效配置。
+
+| JSON 字段 | 计数依据 | Verdict 中的定位 |
+| --- | --- | --- |
+| max_models | 已开始的模型调用，流式帧不另计 | ModelStarts |
+| max_tools | 已开始的工具调用，模型只声明但未执行的工具不计 | ToolStarts |
+| max_tokens | 最终响应已确认的 Token 合计 | Usage.Calls |
+
+任一已知值严格超过上限即可判 failed。若没有超限，轨迹未闭合，或启用 Token 限制但 Usage 不完整或无效，则返回 insufficient_evidence。MissingRunEnd 和 MissingCallEnds 分别标出缺失的运行终点和未闭合调用的开始序号。证据充分且均在上限内才返回 passed。
+
+例如上限为 100，第一轮确认 90，第二轮只在流中观察到 20 就中断。此时 Confirmed 为 90，不能把观察值相加后宣告超限。若第一轮已确认 101，同样的中断仍足以判失败。只限制调用次数时，完整轨迹缺少 Usage 不影响次数判定。
+
+以下为 [v1 Evaluate](../../analysis/evaluate/v1.go) 的完整规则语义。
+
+v1 评估只读一条原始 `inspect.Trace`。例如，要验证某个输入是否会触发超时，可以同时断言 `failed`、`timeout` 和 `context.deadline_exceeded`。三条都符合时，Run 执行失败而评估通过。评估器不访问数据库、不运行 Agent，也不消费 Replay 游标。
 
 ## 规则编译
 
@@ -2855,7 +2991,18 @@ flowchart TD
     I --> L["CaseResult"]
     K --> M["RequirePass 检查结果与错误"]
     L --> M
+    X["TraceCase 列表"] --> Y["CheckTraces"] --> Z["ExitCode 或 RequireTracePass"]
 ```
+
+## 跨来源的预算回归
+
+[Trace Suite 样例](../../testdata/regression/trace-suite.json) 使用 `schema_version` 值 `trace-budget/1`。每个 cases 项提供 kind、reference 和 budget。[CLI](../../cmd/agentscope/trace_budget.go) 以套件所在目录解析相对文件路径，以 Run ID 读取数据库。四种来源可以混排，诊断导出不能作为预算证据。
+
+[TraceCase](../../regression/trace_budget.go) 将来源封装为 `Load(context.Context) (trace.Trace, error)` 并携带 Budget。`CheckTraces` 按声明顺序填充 TraceResults，加载函数缺失、读取失败或上下文取消时相应位置为 error。这样即使前一项读取失败，后续结果的下标仍与原清单对应。
+
+全部通过退出 0，失败或证据不足退出 1，空套件或 CLI 配置无效退出 2，运行错误退出 3。运行错误优先于预算失败。Go 测试可把结果交给 [RequireTracePass](../../agentscopetest/trace.go)，空结果或首个未通过项会终止测试。失败信息用从 1 开始的案例编号和状态定位，避免输出原始载荷与加载错误正文。
+
+## v1 Suite 与录制重放测试
 
 M2.4 在两个入口复用同一套评估逻辑。CLI `test` 批量读取已有历史。Go Helper 在调用方的测试内注入模型、工具和 Agent 执行函数，支持严格重放与新录制，再把相应证据交给 `regression.EvaluateCase`。
 

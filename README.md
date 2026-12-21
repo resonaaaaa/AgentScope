@@ -8,6 +8,12 @@
 
 <a id="中文文档"></a>
 
+## Go SDK 快速开始
+
+用 Go 1.27 执行 `go run ./examples/custom-agent -record baseline.json`，然后执行 `go run ./examples/custom-agent -replay baseline.json -reverse`。两次回答均为 `1,4`，第二次的模型和工具执行次数均为零。使用尚不存在的文件名，默认无需外部服务。
+
+[接入自有客户端](examples/custom-agent/) · [公共 API 和版本](docs/reference/public-api.md) · [M3 验收报告](docs/acceptance/M3验收报告.md)
+
 ## 1. AgentScope 是什么
 
 AgentScope 是一个面向 **Go Agent 开发者**的执行调试与回归测试平台，工作流涵盖 **Record → Replay → Inspect → Diff → Evaluate → Regression**。
@@ -106,7 +112,7 @@ AgentScope/
 │   │   ├── M1架构指导.md        # M1 架构指导
 │   │   ├── M1设计草案.md        # M1 实施设计
 │   │   ├── M2设计草案.md        # M2 实施设计
-│   │   ├── M3架构指导.md        # SDK 架构指导
+│   │   ├── M3架构指导.md        # 历史架构指导入口
 │   │   └── M3设计草案.md        # SDK 与 Eino 集成
 │   └── milestones/
 │       └── 里程碑一-核心录制与离线重放.md
@@ -430,7 +436,7 @@ AgentScope/
 │   │   ├── M1架构指导.md        # M1 architecture guide
 │   │   ├── M1设计草案.md        # M1 implementation design
 │   │   ├── M2设计草案.md        # M2 implementation design
-│   │   ├── M3架构指导.md        # SDK architecture
+│   │   ├── M3架构指导.md        # Historical architecture redirect
 │   │   └── M3设计草案.md        # SDK and Eino integration
 │   └── milestones/
 │       └── 里程碑一-核心录制与离线重放.md

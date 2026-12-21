@@ -1,5 +1,5 @@
 // Copy this file to an external module to check the public import paths and replay.
-package consumer_test
+package main_test
 
 import (
 	"context"
@@ -38,6 +38,9 @@ var (
 )
 
 func TestConsumer(t *testing.T) {
+	if newdiff.ErrInvalidTrace != diff.ErrInvalidTrace || neweval.ErrInvalidRules != evaluate.ErrInvalidRules {
+		t.Fatal("legacy error identity changed")
+	}
 	ctx := t.Context()
 	store := memory.New()
 	var id string
