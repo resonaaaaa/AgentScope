@@ -61,6 +61,9 @@ type Task struct {
 	OwnerID string `json:"-"`
 	Definition
 	Status           TaskStatus `json:"status"`
+	FencingToken     uint64     `json:"-"`
+	AttemptCount     int32      `json:"attempt_count"`
+	ErrorCode        string     `json:"error_code,omitempty"`
 	CurrentAttemptID *string    `json:"current_attempt_id,omitempty"`
 	Version          uint64     `json:"version"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -73,7 +76,7 @@ func (t *Task) Transition(next TaskStatus, now time.Time) error {
 	allowed := false
 	switch t.Status {
 	case Pending:
-		allowed = next == Running || next == Cancelled
+		allowed = next == Running || next == Cancelled || next == Failed && t.DeadlinePassed(now)
 	case Running:
 		allowed = next == Succeeded || next == Failed || next == Pending || next == CancelRequested
 	case CancelRequested:

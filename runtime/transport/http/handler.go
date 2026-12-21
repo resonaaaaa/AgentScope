@@ -19,19 +19,23 @@ import (
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 )
 
-type ownerKey struct{}
+type identityKey struct{}
 
 type handler struct{ service *application.Service }
 
 type endpoint func(http.ResponseWriter, *http.Request, string) (int, any, error)
 
-func New(service *application.Service, tokens map[string]string) http.Handler {
+func authenticated(mux http.Handler, tokens map[string]string) http.Handler {
 	identities := make(map[string]string, len(tokens))
 	for token, owner := range tokens {
 		if token != "" && owner != "" {
 			identities[token] = owner
 		}
 	}
+	return bearer(mux, identities)
+}
+
+func New(service *application.Service, tokens map[string]string) http.Handler {
 	h := handler{service}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/tasks", serve(h.create))
@@ -40,6 +44,10 @@ func New(service *application.Service, tokens map[string]string) http.Handler {
 	mux.HandleFunc("POST /v1/tasks/{id}/cancel", serve(h.cancel))
 	mux.HandleFunc("GET /v1/tasks/{id}/attempts", serve(h.attempts))
 	mux.HandleFunc("GET /v1/tasks/{id}/events", serve(h.events))
+	return authenticated(mux, tokens)
+}
+
+func bearer(mux http.Handler, identities map[string]string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -53,7 +61,7 @@ func New(service *application.Service, tokens map[string]string) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
-		mux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, ownerKey{}, owner)))
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, identityKey{}, owner)))
 	})
 }
 
@@ -62,6 +70,7 @@ func classify(err error) (int, error) {
 		kind   error
 		status int
 	}{
+		{d.ErrWorkerUnavailable, 409}, {d.ErrLeaseLost, 409},
 		{d.ErrTaskNotFound, 404}, {d.ErrInvalidTaskInput, 400}, {d.ErrTaskStateConflict, 409}, {d.ErrIdempotencyConflict, 409}, {d.ErrUnauthorized, 401}, {d.ErrForbidden, 403}, {d.ErrStorageUnavailable, 503},
 	} {
 		if errors.Is(err, v.kind) {
@@ -79,7 +88,7 @@ func fail(w http.ResponseWriter, err error) {
 
 func serve(fn endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		owner := r.Context().Value(ownerKey{}).(string)
+		owner := r.Context().Value(identityKey{}).(string)
 		code, data, err := fn(w, r, owner)
 		id := r.PathValue("id")
 		if v, ok := data.(d.Task); ok && v.ID != "" {
@@ -90,9 +99,11 @@ func serve(fn endpoint) http.HandlerFunc {
 			fail(w, err)
 		} else {
 			w.WriteHeader(code)
-			json.NewEncoder(w).Encode(data)
+			if code != http.StatusNoContent {
+				json.NewEncoder(w).Encode(data)
+			}
 		}
-		slog.Info("runtime request", "request_id", w.Header().Get("X-Request-ID"), "owner_id", owner, "task_id", id, "route", r.Pattern, "status", code)
+		slog.Info("runtime request", "request_id", w.Header().Get("X-Request-ID"), "principal_id", owner, "resource_id", id, "route", r.Pattern, "status", code)
 	}
 }
 

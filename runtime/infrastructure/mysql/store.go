@@ -123,8 +123,8 @@ func (t tx) Insert(ctx context.Context, v d.Task) error {
 }
 
 func (t tx) Update(ctx context.Context, v d.Task, prev d.TaskStatus, version uint64) error {
-	res, err := t.ExecContext(ctx, `UPDATE tasks SET status=?,version=version+1,updated_at=?,started_at=?,finished_at=?,current_attempt_id=?
- WHERE id=? AND owner_id=? AND status=? AND version=?`, v.Status, v.UpdatedAt, v.StartedAt, v.FinishedAt, v.CurrentAttemptID, v.ID, v.OwnerID, prev, version)
+	res, err := t.ExecContext(ctx, `UPDATE tasks SET status=?,version=version+1,fencing_token=?,attempt_count=?,error_code=?,updated_at=?,started_at=?,finished_at=?,current_attempt_id=?
+ WHERE id=? AND owner_id=? AND status=? AND version=?`, v.Status, v.FencingToken, v.AttemptCount, v.ErrorCode, v.UpdatedAt, v.StartedAt, v.FinishedAt, v.CurrentAttemptID, v.ID, v.OwnerID, prev, version)
 	if err != nil {
 		return storage(err)
 	}

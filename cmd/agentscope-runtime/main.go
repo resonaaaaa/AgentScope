@@ -49,12 +49,29 @@ func run(ctx context.Context, addr string, migrate bool) error {
 			return errors.New("invalid runtime identity")
 		}
 	}
+	var workers map[string]string
+	if raw := os.Getenv("AGENTSCOPE_WORKER_TOKENS"); raw != "" {
+		if json.Unmarshal([]byte(raw), &workers) != nil || len(workers) == 0 {
+			return errors.New("invalid worker token map")
+		}
+		for token, id := range workers {
+			if tokens[token] != "" || token == "" || strings.ContainsAny(token, " \r\n\t") || id == "" || len(id) > 64 || strings.TrimSpace(id) != id {
+				return errors.New("invalid or overlapping worker credentials")
+			}
+		}
+	}
 	db, err := mysql.Open(ctx, dsn)
 	if err != nil {
 		return errors.New("runtime database unavailable")
 	}
 	defer db.Close()
-	srv := &http.Server{Addr: addr, Handler: httpapi.New(application.New(db), tokens), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	scheduler := application.NewScheduler(db)
+	scans, cancelScans := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); scheduler.Run(scans) }()
+	defer func() { cancelScans(); <-stopped }()
+	handler := httpapi.WithWorkers(httpapi.New(application.New(db), tokens), scheduler, workers)
+	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	select {
