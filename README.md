@@ -112,7 +112,7 @@ AgentScope/
 │   │   ├── M1架构指导.md        # M1 架构指导
 │   │   ├── M1设计草案.md        # M1 实施设计
 │   │   ├── M2设计草案.md        # M2 实施设计
-│   │   ├── M3架构指导.md        # SDK 架构指导
+│   │   ├── M3架构指导.md        # 历史架构指导入口
 │   │   └── M3设计草案.md        # SDK 与 Eino 集成
 │   └── milestones/
 │       └── 里程碑一-核心录制与离线重放.md
@@ -436,7 +436,7 @@ AgentScope/
 │   │   ├── M1架构指导.md        # M1 architecture guide
 │   │   ├── M1设计草案.md        # M1 implementation design
 │   │   ├── M2设计草案.md        # M2 implementation design
-│   │   ├── M3架构指导.md        # SDK architecture
+│   │   ├── M3架构指导.md        # Historical architecture redirect
 │   │   └── M3设计草案.md        # SDK and Eino integration
 │   └── milestones/
 │       └── 里程碑一-核心录制与离线重放.md

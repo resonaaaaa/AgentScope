@@ -29,9 +29,9 @@ SDK 的 Scope、Run 和 Eino 示例使用 v2 事件。回放通过稳定调用�
 
 ## 阅读顺序
 
-架构调整请从 [M3.4 分阶段施工指导](design/M3.4架构深化分阶段施工指导.md) 查看 R1～R10 的依赖、验收与回退条件。
+架构调整请从 [M3.4 分阶段施工指导](design/M3设计草案.md#m34-construction) 查看 R1～R10 的依赖、验收与回退条件。
 
-[M3.4 架构重构方案](design/M3.4架构重构设计.md)说明各阶段的调整范围。[统一 Trace 演进设计](design/M3.4-F统一Trace演进设计.md)记录方案，已开放的 SDK 检查、对齐和预算接口见命令指南。
+[M3.4 架构重构方案](design/M3设计草案.md#m34-initial)说明各阶段的调整范围。[统一 Trace 演进设计](design/M3设计草案.md#m34-trace)记录方案，已开放的 SDK 检查、对齐和预算接口见命令指南。
 
 [产品定位](产品定位.md)说明场景与目标。[核心类型参考](design/core-types.md)按十四层说明实现。设计草案保留历史方案，核对公开签名时以对应包源码为准。
 
@@ -39,4 +39,4 @@ SDK 的 Scope、Run 和 Eino 示例使用 v2 事件。回放通过稳定调用�
 |---|---|---|
 | M1 | [录制与离线重放](milestones/里程碑一-核心录制与离线重放.md) | [架构指导](design/M1架构指导.md) · [设计草案](design/M1设计草案.md) |
 | M2 | [检查、比较与评估](milestones/里程碑二-轨迹检查对比与回归评估.md) | [设计草案](design/M2设计草案.md) · [Go 测试辅助](../agentscopetest/) |
-| M3 | [通用 Go SDK](<milestones/里程碑三-通用 Go Agent 基础设施 SD.md>) | [架构指导](design/M3架构指导.md) · [设计草案](design/M3设计草案.md) · [Eino 集成](../integrations/eino/README.md) |
+| M3 | [通用 Go SDK](<milestones/里程碑三-通用 Go Agent 基础设施 SD.md>) | [架构指导](design/M3设计草案.md#m3-architecture) · [设计草案](design/M3设计草案.md) · [Eino 集成](../integrations/eino/README.md) |
