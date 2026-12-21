@@ -1,0 +1,753 @@
+# 里程碑四：分布式 Agent Runtime 与任务执行平台
+
+> 状态：待评审的工程规划。本文约定 M4 的总体目标、范围边界、架构原则和实施阶段，不表示相关功能已经实现。具体 API、领域模型、数据库结构、调度协议、故障恢复协议和包结构须在后续设计中进一步讨论与评审。
+
+## 1. 目标与完成定义
+
+在里程碑一（M1：核心录制与离线重放）、里程碑二（M2：轨迹检查、对比与回归评估）和里程碑三（M3：通用 Go Agent 基础设施 SDK）已经建立的能力基础上，M4 将 AgentScope 从嵌入式 SDK 扩展为一套能够独立部署、托管和管理 Agent 执行任务的 Runtime 平台。
+
+M4 的核心目标是建立一个可靠的异步任务执行系统。外部应用可以通过 HTTP API 向 Runtime 提交 Agent 执行任务，由 Runtime 负责任务持久化、调度、Worker 分配、执行生命周期管理、故障检测和恢复。开发者继续使用 M3 提供的 AgentScope SDK、Provider Adapter、Tool Registry 和 Agent Framework Integration 实现 Agent，Runtime 负责为这些 Agent 提供受管理的执行环境。
+
+M4 不改变 AgentScope 的基本定位：AgentScope 提供 Agent 执行基础设施，不接管 Agent 自身的规划逻辑、Agent Loop 或业务决策。Runtime 负责管理任务的执行过程，具体 Agent 的业务行为仍由开发者定义。
+
+M4 的建设重点包括：
+
+1. **独立 Runtime 服务**：提供独立部署的 Runtime Server，通过稳定的 HTTP API 接收任务提交、状态查询、取消和结果获取请求。Runtime 与 Agent SDK 保持独立，使用 M3 SDK 的开发者不需要部署 Runtime。
+2. **异步任务管理**：建立 Task 领域模型及完整生命周期，支持任务提交、排队、调度、执行、取消、完成和失败。支持任务优先级、超时、最大执行尝试次数和幂等提交。
+3. **持久化任务调度**：建立可靠的任务队列和 Scheduler，支持多个 Worker 并发领取任务，利用数据库事务、锁和租约机制保证任务领取与状态变更的正确性。
+4. **Worker 执行体系**：建立独立 Worker 进程，支持 Worker 注册、身份识别、心跳、任务领取、执行、结果提交和优雅关闭。Worker 复用 M3 SDK 执行 Agent。
+5. **Checkpoint 与故障恢复**：提供显式 Checkpoint 协议，允许 Agent 保存可恢复的业务状态。支持 Worker 故障检测、租约过期、任务重新调度和从有效 Checkpoint 恢复执行。
+6. **执行事件与异步订阅**：建立 Runtime 级 TaskEvent，支持任务事件持久化、查询和 SSE 实时订阅，实现事件游标、断线重连和历史事件续传。
+7. **事件驱动与数据一致性**：通过事务性事件记录和异步分发机制，协调任务状态、事件持久化和后台调度之间的一致性，避免数据库提交与事件发布之间出现不可恢复的数据缺口。
+8. **安全与资源隔离**：提供基本的 API 身份认证、Worker 身份认证和任务所有权校验，防止不同调用方之间发生任务和事件数据泄漏。
+9. **分布式可观测性**：在 M3 OpenTelemetry 基础上扩展 Runtime、Scheduler、Worker 和 Agent 执行之间的跨进程追踪，提供任务队列、Worker 和任务执行的运行指标。
+10. **服务产品化**：提供配置管理、数据库迁移、健康检查、优雅关闭、Docker 部署、集成测试和运行文档。
+
+M4 完成后，一个独立的 Go 应用应当能够向 AgentScope Runtime 提交异步 Agent 任务，并通过任务 ID 查询执行状态、获取最终结果或订阅实时事件。Runtime 可以在多个 Worker 之间调度任务，在 Worker 发生故障时检测失效并重新分配任务；对于实现了 Checkpoint 协议的 Agent，可以从最近一个有效恢复点继续执行。
+
+整个系统应当具备明确的任务状态、执行尝试、租约和事件持久化语义，并能够通过真实 MySQL 集成测试、并发测试和故障注入验证其正确性。
+
+---
+
+## 2. 范围边界
+
+### 本里程碑交付
+
+- **独立 Runtime Server**：建立可独立启动和部署的 Runtime 服务，提供任务管理 API 和后台运行组件。
+- **Task Management**：建立 Task、Attempt 等领域模型，管理任务生命周期、状态转换、取消、超时和执行结果。
+- **Persistent Queue**：提供基于持久化存储的任务队列，支持任务领取、优先级、并发控制和任务重新调度。
+- **Scheduler**：建立任务调度器，负责待执行任务的分配、领取协调、租约管理和失效任务回收。
+- **Worker Management**：建立 Worker 注册、心跳、状态管理、任务领取和优雅关闭机制。
+- **Worker Execution**：支持 Worker 加载开发者注册的 Agent，并使用 M3 SDK 创建 Scope 和 Run 执行任务。
+- **Checkpoint Protocol**：提供显式的 Agent 状态保存和恢复协议，管理 Checkpoint 版本、恢复位置及其与 Run 事件序列的关联。
+- **Failure Recovery**：支持 Worker 失效检测、Lease 过期、Fencing Token 和任务重新调度，明确至少一次执行语义及外部副作用的幂等处理边界。
+- **Transactional Event Delivery**：建立任务事件持久化与异步分发机制，支持事务性 Outbox 和幂等消费。
+- **Task Event API**：提供任务事件查询与 SSE 订阅，支持历史事件读取、断线续传和慢消费者隔离。
+- **Authentication & Authorization**：提供基本调用方认证、Worker 身份认证、任务归属和资源访问控制。
+- **Distributed Observability**：扩展 M3 的 OpenTelemetry 能力，覆盖 Runtime、Scheduler、Worker、Attempt 和 Run。
+- **Engineering & Operations**：提供 Docker Compose 部署、健康检查、配置管理、数据库迁移、结构化日志、性能测试和故障注入测试。
+- **M1–M3 能力延续**：继续支持 Recording、Replay、Inspect、Diff、Evaluate、Regression、Eino Integration 和 SDK 级 OpenTelemetry。
+
+### 非目标
+
+以下能力不纳入 M4 第一版：
+
+- **任意 Go Agent 的透明执行恢复**：不尝试保存和恢复任意 Goroutine、调用栈、局部变量或进程内存。Agent 必须通过显式 Checkpoint 协议提供可恢复状态。
+- **Exactly-once 外部副作用保证**：不承诺对任意第三方 API、数据库和外部系统提供严格的一次性执行保证。采用至少一次执行语义，并通过幂等键、操作记录和业务侧幂等机制降低重复副作用。
+- **复杂分布式消息基础设施**：第一版不强制引入 Kafka、RabbitMQ 等消息中间件，优先利用现有 MySQL 建立持久化队列和事件分发机制。
+- **缓存与分布式协调平台**：不为了技术栈丰富而提前引入 Redis。只有在实际性能或协调需求得到验证后才考虑。
+- **Kubernetes Operator 与自动弹性伸缩**：第一版以 Docker Compose 和独立进程部署为主。
+- **微服务拆分**：Runtime 内部采用模块化设计，不要求 Scheduler、Task API 和 Event API 分别部署为独立微服务。
+- **多区域和跨地域容灾**：不实现跨区域任务调度和数据复制。
+- **复杂多租户体系**：第一版提供基础 Owner 隔离和身份认证，不建设完整的企业级 RBAC、组织管理和计费系统。
+- **Agent Marketplace**：不提供 Agent 市场、动态代码下载和任意用户代码执行平台。
+- **可视化 Agent Workflow 编辑器**：不负责 Agent 流程的图形化设计。
+
+---
+
+## 3. 架构原则
+
+1. **SDK 与 Runtime 分离**：M3 SDK 继续保持独立可嵌入性。Runtime 是建立在 SDK 之上的可选托管执行服务，不得成为使用 AgentScope 的前置条件。
+
+2. **Task 与 Run 分离**：Task 表示 Runtime 管理的一项异步任务，Run 表示一次具体的 Agent 执行。一次 Task 可以经历多次 Attempt，每次 Attempt 可以创建独立 Run。Task、Attempt 和 Run 不应合并成同一个领域对象。
+
+3. **Agent 控制权归开发者所有**：Runtime 负责任务调度和执行环境管理，不规定 Agent 的规划方式、工具选择策略或内部执行循环。Agent 继续使用 M3 提供的显式 SDK API。
+
+4. **模块化单体优先**：Runtime Server 内部按照 Task、Scheduler、Worker、Checkpoint、Event 等领域划分模块，通过明确接口协作。第一版不进行不必要的微服务拆分。
+
+5. **MySQL 作为持久化事实来源**：Task 状态、Attempt、Lease、Checkpoint 和 TaskEvent 等核心事实必须具备明确的持久化语义。任务队列可以基于数据库实现，但不得只依赖进程内 Channel 或内存队列。
+
+6. **事务边界明确**：任务状态转换、Attempt 创建、租约分配和 Outbox 写入必须具有明确的事务边界。不能依赖多个独立数据库操作的偶然执行顺序维持业务一致性。
+
+7. **并发正确性优先于吞吐量**：任务领取、租约续期、取消、完成和重新调度必须有明确的竞争规则。使用事务锁、条件更新、版本号和 Fencing Token 等机制防止过期执行者修改当前任务状态。
+
+8. **至少一次执行语义**：Runtime 允许在 Worker 故障和租约过期后重新执行任务。对于外部副作用，必须明确可能发生重复执行，并提供稳定的操作身份和幂等接入机制。
+
+9. **Checkpoint 由 Agent 显式参与**：Runtime 管理 Checkpoint 的持久化、版本和恢复位置，Agent 负责定义可序列化的业务状态及恢复行为。只有达到明确安全边界的状态才能作为有效恢复点。
+
+10. **TaskEvent 与 SDK ExecutionEvent 分离**：SDK ExecutionEvent 表达底层 Agent 执行事实，Runtime TaskEvent 表达任务管理和对外订阅语义。两者可以建立映射关系，但不应直接混用。
+
+11. **持久化事件优先于实时推送**：SSE 是 TaskEvent 的传输方式，不是事件的事实来源。客户端断线不能影响任务执行，事件续传必须基于持久化事件和稳定游标。
+
+12. **Transactional Outbox 保证事务性事件记录**：涉及任务状态变化和异步事件发布的操作，应当优先在同一个数据库事务中写入业务记录与 Outbox 记录。后台 Dispatcher 负责投递，消费者必须具备幂等性。
+
+13. **身份与资源隔离**：用户请求、Worker 请求和内部组件具有明确的身份边界。任务查询、事件订阅和结果获取必须执行归属校验，不能只依赖不可预测的 TaskID。
+
+14. **分布式观测与业务事实分离**：OpenTelemetry 用于运行时观测，TaskEvent 用于任务状态和事件订阅，M3 Recording 用于保存 Agent 执行事实。三者具有不同职责，不相互替代。
+
+15. **真实环境验证**：涉及数据库事务、锁、租约和并发竞争的关键逻辑必须通过真实 MySQL 集成测试验证。不能仅使用 Mock Repository 或内存实现证明分布式正确性。
+
+---
+
+## 4. 总体架构
+
+M4 采用模块化 Runtime Server 与独立 Worker 进程的部署方式。
+
+整体分为以下层次：
+
+### 4.1 Runtime Server
+
+Runtime Server 是外部应用与后台执行体系之间的统一入口。
+
+内部包括：
+
+- **Task API**：处理任务提交、查询、取消和结果获取。
+- **Task Application**：组织任务创建、状态转换和执行结果提交等用例。
+- **Scheduler**：负责任务发现、调度、领取和重新分配。
+- **Worker Manager**：管理 Worker 注册、心跳、状态和执行能力。
+- **Lease Manager**：管理任务租约、续期、过期和 Fencing Token。
+- **Checkpoint Manager**：管理 Checkpoint 保存、查询和恢复位置。
+- **Event Manager**：管理 TaskEvent、事件查询和 Outbox 分发。
+- **Event API**：提供事件查询和 SSE 订阅。
+- **Observability**：提供 Runtime 内部的 Trace、Metrics 和结构化日志。
+
+### 4.2 Worker
+
+Worker 是独立部署的 Agent 执行进程。
+
+Worker 负责：
+
+- 向 Runtime 注册身份和执行能力。
+- 定期发送 Heartbeat。
+- 领取可执行任务。
+- 获取任务配置和输入。
+- 加载对应的 Agent 实现。
+- 创建 M3 Scope 和 Run。
+- 执行 Agent。
+- 定期保存 Checkpoint。
+- 提交执行结果和 Attempt 终态。
+- 在取消、租约失效和进程关闭时执行正确的收尾流程。
+
+Worker 不负责修改其他 Worker 的任务状态，也不能在失去有效租约后继续提交有效执行结果。
+
+### 4.3 Storage
+
+Storage 负责 Runtime 核心领域数据的持久化。
+
+建议先提供以下逻辑存储边界：
+
+- TaskRepository
+- AttemptRepository
+- WorkerRepository
+- LeaseRepository
+- CheckpointRepository
+- TaskEventRepository
+- OutboxRepository
+- IdempotencyRepository
+
+接口由使用方定义，MySQL 实现放在 Infrastructure 层。
+
+第一版以 MySQL 为主要持久化实现，并保留内存实现用于单元测试和局部实验。
+
+### 4.4 Agent Execution
+
+Worker 通过 M3 SDK 执行 Agent：
+
+```text
+Runtime
+   |
+   v
+Scheduler
+   |
+   v
+Worker
+   |
+   v
+Agent Registry
+   |
+   v
+Agent Factory
+   |
+   v
+AgentScope Scope
+   |
+   v
+AgentScope Run
+   |
+   +---- ModelCall
+   |
+   +---- ToolCall
+   |
+   v
+Agent Result
+```
+
+Agent 注册和加载采用显式机制。Runtime 不负责下载或执行未经授权的任意 Go 代码。
+
+### 4.5 整体关系
+
+```text
+                    External Application
+                            |
+                            v
+                      Runtime API
+                            |
+             +--------------+--------------+
+             |              |              |
+             v              v              v
+         Task Service   Event API     Worker API
+             |              |              |
+             +--------------+--------------+
+                            |
+                            v
+                       MySQL Store
+                            |
+          +-----------------+-----------------+
+          |                 |                 |
+          v                 v                 v
+      Task Queue        Outbox Store      Event Store
+          |                 |                 |
+          v                 v                 v
+      Scheduler         Dispatcher        SSE Hub
+          |
+          v
+      Worker Pool
+          |
+     +----+----+
+     |         |
+     v         v
+  Worker A  Worker B
+     |         |
+     v         v
+  AgentScope AgentScope
+     |         |
+     +----+----+
+          |
+          v
+     Recording / Replay / OTel
+```
+
+---
+
+## 5. 领域模型与关键协议
+
+以下对象是 M4 设计阶段必须重点确定的核心领域概念。
+
+### 5.1 Task
+
+Task 是 Runtime 管理的一项异步任务。
+
+建议至少包含：
+
+- TaskID
+- OwnerID
+- AgentType
+- Input
+- Status
+- Priority
+- MaxAttempts
+- CurrentAttemptID
+- Deadline
+- CreatedAt
+- UpdatedAt
+- Version
+
+Task 负责表达整个异步任务的生命周期。
+
+### 5.2 Attempt
+
+Attempt 表示 Task 的一次具体执行尝试。
+
+建议至少包含：
+
+- AttemptID
+- TaskID
+- WorkerID
+- RunID
+- Status
+- FencingToken
+- StartedAt
+- FinishedAt
+- Error
+
+同一 Task 可以拥有多个 Attempt。
+
+失败的 Attempt 应保留历史记录，不应直接覆盖。
+
+### 5.3 Worker
+
+Worker 表示一个独立运行的执行进程。
+
+建议至少包含：
+
+- WorkerID
+- Status
+- Capabilities
+- RegisteredAt
+- LastHeartbeatAt
+- MaxConcurrency
+- ActiveTaskCount
+
+Worker 的状态应当能够区分正常运行、暂时不可用和已经失效。
+
+### 5.4 Lease
+
+Lease 表示某个 Worker 在一定期限内持有的任务执行权。
+
+建议至少包含：
+
+- TaskID
+- AttemptID
+- WorkerID
+- FencingToken
+- ExpiresAt
+- RenewedAt
+
+租约具有期限，Worker 需要定期续期。
+
+租约失效后，旧 Worker 不再拥有提交有效执行结果的权限。
+
+### 5.5 Checkpoint
+
+Checkpoint 表示 Agent 在一个明确安全边界保存的可恢复状态。
+
+建议至少包含：
+
+- CheckpointID
+- TaskID
+- AttemptID
+- RunID
+- Version
+- LastSequence
+- State
+- CreatedAt
+
+Checkpoint 必须能够与对应的执行尝试及 SDK 事件序列关联。
+
+恢复时需要明确哪些已提交事件可以复用，哪些操作必须重新执行。
+
+### 5.6 TaskEvent
+
+TaskEvent 是 Runtime 面向外部消费者提供的任务事件。
+
+建议至少包含：
+
+- EventID
+- TaskID
+- Sequence
+- EventType
+- Payload
+- CreatedAt
+
+同一 Task 内的事件序号必须具有稳定、单调递增的语义。
+
+### 5.7 Task 状态机
+
+初步建议：
+
+```text
+             Submit
+                |
+                v
+             Pending
+                |
+                v
+            Scheduled
+                |
+                v
+             Running
+             /  |  \
+            /   |   \
+           v    v    v
+      Succeeded Failed Cancelled
+```
+
+还需要明确以下转换：
+
+- Pending → Cancelled
+- Scheduled → Pending
+- Running → CancelRequested
+- CancelRequested → Cancelled
+- Running → Pending（允许重试的失败尝试）
+- Running → Failed（不可重试或超过最大尝试次数）
+
+Task 状态与 Attempt 状态必须分别建模。
+
+例如，Attempt 1 失败、Attempt 2 成功时，Task 最终状态为 Succeeded，但两次执行尝试都应保留。
+
+具体状态机和转换条件在 M4.1 设计阶段冻结。
+
+---
+
+## 6. 实施阶段
+
+M4 分为六个实施阶段。
+
+### M4.1：Runtime Core & Task Management
+
+**目标：建立 Runtime 的领域模型、状态管理和基础 API。**
+
+主要工作：
+
+1. 确定 Task、Attempt、Worker、Lease、Checkpoint、TaskEvent 的领域模型。
+2. 设计 Task 与 Attempt 的状态机。
+3. 定义 Runtime 对外 HTTP API。
+4. 建立 Task Service 和 Repository 边界。
+5. 设计 MySQL 表结构和索引。
+6. 实现任务创建、查询、取消和结果查询。
+7. 实现请求参数校验和统一错误处理。
+8. 实现 Idempotency-Key。
+9. 建立数据库迁移与真实 MySQL 集成测试。
+10. 为任务状态变化建立持久化事件和 Outbox 的事务边界。
+
+重点展示的后端能力：
+
+- RESTful API 设计。
+- DTO 与领域模型分离。
+- Handler / Service / Repository 分层。
+- MySQL 数据库设计。
+- 事务管理。
+- 幂等请求处理。
+- 统一错误处理。
+- HTTP 集成测试。
+
+完成定义：
+
+- 可以通过 HTTP API 创建和查询 Task。
+- Task 状态转换符合状态机约束。
+- 重复提交具备明确幂等语义。
+- 并发取消和任务状态变更不会产生非法状态。
+- 数据库提交与 Outbox 写入具有一致的事务边界。
+
+### M4.2：Persistent Scheduler & Worker Management
+
+**目标：建立持久化任务队列、调度器和 Worker 管理机制。**
+
+主要工作：
+
+1. 实现 MySQL-backed Task Queue。
+2. 实现任务原子领取。
+3. 实现 Worker 注册和身份管理。
+4. 实现 Worker Heartbeat。
+5. 实现 Lease 创建、续期和过期检测。
+6. 实现 Fencing Token。
+7. 实现 Worker 并发执行数量限制。
+8. 实现任务优先级和最大尝试次数。
+9. 实现过期租约回收和重新调度。
+10. 实现 Scheduler 重启后的状态恢复。
+
+任务领取需要明确事务策略，重点评估：
+
+- `SELECT ... FOR UPDATE SKIP LOCKED`
+- 条件更新。
+- 事务隔离级别。
+- 死锁与重试。
+- Lease 续期与过期之间的竞争。
+
+重点展示的后端能力：
+
+- MySQL 并发控制。
+- 悲观锁与乐观锁。
+- 数据库事务。
+- Worker 心跳与租约。
+- 分布式竞争控制。
+- 后台任务调度。
+
+完成定义：
+
+- 多 Worker 能够并发领取任务。
+- 同一任务不会出现两个同时有效的执行租约。
+- Worker 失效后租约最终能够过期。
+- 任务能够重新进入调度流程。
+- 旧 Fencing Token 无法修改当前有效任务状态。
+- Scheduler 重启后可以继续处理持久化任务。
+
+### M4.3：Worker Execution & SDK Integration
+
+**目标：让 Runtime 真正能够托管和执行 M3 Agent。**
+
+主要工作：
+
+1. 定义 Agent 注册和 Factory 接口。
+2. 建立 Worker 执行循环。
+3. 实现任务领取后的 Agent 加载。
+4. 将 Task、Attempt 和 Run 建立关联。
+5. 使用 M3 Scope 和 Run 执行 Agent。
+6. 实现任务输入和输出序列化。
+7. 实现执行超时与 Context 取消。
+8. 实现 Worker 主动关闭时的执行收尾。
+9. 实现执行结果提交。
+10. 实现失败分类与重试决策。
+
+建议采用通用 Agent 执行接口，Eino 只是其中一种 Agent 实现。
+
+重点展示的后端能力：
+
+- Go Interface 设计。
+- Context 生命周期管理。
+- Goroutine 与并发控制。
+- Worker 进程管理。
+- 依赖注入。
+- 资源生命周期管理。
+- 集成测试。
+
+完成定义：
+
+- Runtime 能够将 Task 分配给 Worker。
+- Worker 能够加载并执行注册的 Agent。
+- Agent 使用 M3 SDK 完成 ModelCall 和 ToolCall。
+- Run 与 Attempt 正确关联。
+- Worker 能够提交执行结果。
+- Context 取消和执行超时具有明确语义。
+- 一个 Worker 可以并发执行多个 Task，且不会发生跨任务状态污染。
+
+### M4.4：Checkpoint & Failure Recovery
+
+**目标：建立显式 Checkpoint 协议和可靠的故障恢复机制。**
+
+主要工作：
+
+1. 定义 Checkpointable Agent 接口。
+2. 定义 Checkpoint 序列化格式和版本。
+3. 实现 Checkpoint 持久化。
+4. 建立 Checkpoint 与 Run Sequence 的关联。
+5. 实现 Worker 崩溃检测。
+6. 实现租约过期后的任务恢复流程。
+7. 实现从最近有效 Checkpoint 恢复。
+8. 实现 Fencing Token 写入保护。
+9. 建立外部工具调用的稳定 OperationKey。
+10. 设计执行重试与外部副作用幂等机制。
+11. 处理 Checkpoint 损坏、版本不兼容和恢复失败。
+12. 实现故障注入测试。
+
+重点展示的后端能力：
+
+- 分布式故障恢复。
+- 状态持久化。
+- 至少一次执行语义。
+- 幂等性设计。
+- Fencing Token。
+- 数据一致性。
+- 故障注入与恢复测试。
+
+完成定义：
+
+- Worker 崩溃后可以被检测。
+- 过期租约不能继续提交有效状态。
+- 符合 Checkpoint 协议的 Agent 可以从最近有效状态恢复。
+- 多次 Attempt 的执行历史完整保留。
+- 外部副作用的重复执行风险具有明确处理机制。
+- Checkpoint 与执行事件序列之间不存在未经定义的恢复歧义。
+
+### M4.5：Event-driven Runtime & SSE
+
+**目标：建立 Runtime 级事件分发和实时订阅能力。**
+
+主要工作：
+
+1. 完善 TaskEvent 事件模型。
+2. 实现事务性 Outbox。
+3. 实现后台 Event Dispatcher。
+4. 实现事件幂等投递和消费。
+5. 实现 TaskEvent 持久化查询。
+6. 实现 SSE 事件订阅。
+7. 实现 Last-Event-ID。
+8. 实现历史事件续传。
+9. 实现慢消费者隔离。
+10. 实现任务事件访问权限校验。
+11. 建立事件顺序与重复投递测试。
+
+重点展示的后端能力：
+
+- Event-driven Architecture。
+- Transactional Outbox Pattern。
+- 异步任务处理。
+- SSE。
+- Cursor-based Event Streaming。
+- 幂等消费。
+- HTTP 长连接管理。
+
+完成定义：
+
+- Task 状态变更与 Outbox 记录具备事务一致性。
+- Dispatcher 崩溃后能够继续投递待处理事件。
+- 重复投递不会导致重复的业务状态变更。
+- SSE 客户端断线后可以从指定事件序号继续读取。
+- 慢消费者不会阻塞 Worker 的任务执行。
+- 不同 Owner 不能订阅其他用户的任务事件。
+
+### M4.6：Security, Observability & Production Readiness
+
+**目标：完成 Runtime 的安全、可观测性和部署交付。**
+
+主要工作：
+
+1. 实现 API Key 身份认证。
+2. 实现 Worker 身份认证。
+3. 实现 Owner 资源隔离。
+4. 实现任务和事件访问授权。
+5. 扩展 OpenTelemetry Trace。
+6. 建立 Runtime、Scheduler 和 Worker Metrics。
+7. 建立结构化日志与 RequestID。
+8. 实现 `/healthz` 和 `/readyz`。
+9. 实现优雅关闭。
+10. 建立 Docker Compose 部署。
+11. 完成配置管理和数据库迁移。
+12. 建立端到端测试与性能测试。
+13. 编写 Runtime 接入文档和运维文档。
+
+重点展示的后端能力：
+
+- API 安全。
+- 可观测性。
+- 进程生命周期管理。
+- 容器化部署。
+- 性能分析。
+- 工程化交付。
+
+完成定义：
+
+- Runtime 与 Worker 可以独立启动和关闭。
+- 服务能够正确执行健康检查。
+- 关闭过程中不会错误地丢弃已持久化任务。
+- 分布式 Trace 能够关联任务提交、调度、Worker 执行和 Agent Run。
+- Docker Compose 可以启动完整演示环境。
+- 核心集成测试、Race Detector 和 Vet 检查通过。
+
+---
+
+## 7. 技术栈与工程要求
+
+### 7.1 核心技术栈
+
+| 领域 | 技术 |
+|---|---|
+| 编程语言 | Go |
+| 数据库 | MySQL 8.0 |
+| HTTP | net/http |
+| 数据库访问 | database/sql |
+| 数据库迁移 | golang-migrate |
+| Agent 执行 | AgentScope M3 SDK |
+| 框架集成 | Eino Integration |
+| 可观测性 | OpenTelemetry |
+| 实时事件 | Server-Sent Events |
+| 容器化 | Docker / Docker Compose |
+| 版本管理 | Git / GitHub |
+| 测试 | testing / httptest / go test -race |
+
+### 7.2 架构组织
+
+优先采用模块化单体 Runtime + 独立 Worker 进程。
+
+Runtime 内部通过明确的领域模块和接口组织代码。
+
+数据库访问、HTTP Handler、任务调度和 Agent 执行之间保持清晰的依赖方向。
+
+第一版不强制拆分多个 Go Module，也不要求引入复杂的微服务基础设施。
+
+### 7.3 数据库要求
+
+- 核心任务状态必须持久化。
+- 关键状态转换必须具有明确的事务边界。
+- 任务领取和租约续期必须考虑并发竞争。
+- 重要查询必须有合理索引。
+- 避免不必要的长事务。
+- 死锁与瞬时错误必须有明确处理策略。
+- 关键 Repository 必须具有真实 MySQL 集成测试。
+- 数据库迁移必须纳入 CI。
+
+### 7.4 测试要求
+
+按照四个层次组织测试：
+
+| 层级 | 测试内容 |
+|---|---|
+| L1 | 领域模型、状态机、错误映射、纯逻辑单元测试 |
+| L2 | Service、Repository、Scheduler、Worker 组件集成测试 |
+| L3 | 真实 MySQL、多 Worker、并发领取、故障恢复测试 |
+| L4 | 完整 Runtime + Worker + Agent + SSE 端到端测试 |
+
+涉及事务和并发正确性的测试必须使用真实 MySQL 验证。
+
+---
+
+## 8. 最终验收矩阵
+
+M4 最终验收按照六个领域组织。
+
+| 编号 | 验收领域 | 核心验收内容 |
+|---|---|---|
+| M4-E01～E05 | Runtime API & Task | Task 状态机、HTTP API、幂等提交、取消、结果查询 |
+| M4-E06～E11 | Storage & Scheduler | MySQL 事务、原子领取、优先级、Lease、Heartbeat、并发控制 |
+| M4-E12～E16 | Worker Execution | Agent 加载、SDK 接入、并发执行、超时、结果提交 |
+| M4-E17～E22 | Recovery | Checkpoint、Worker 崩溃、租约失效、Fencing、重试、幂等 |
+| M4-E23～E28 | Event System | Outbox、事件持久化、Dispatcher、SSE、断线续传、权限 |
+| M4-E29～E34 | Security & Operations | 身份认证、资源隔离、OTel、健康检查、部署、性能与工程回归 |
+
+最终还必须完成一条完整的端到端验收场景。
+
+### 端到端场景：研究 Agent 的异步执行与故障恢复
+
+1. 外部应用向 Runtime 提交一个研究任务。
+2. Runtime 创建 Task，并持久化任务信息。
+3. Outbox 保存对应的任务事件。
+4. Scheduler 将任务分配给 Worker A。
+5. Worker A 创建 Attempt 和 AgentScope Run。
+6. Agent 开始执行模型调用和工具调用。
+7. Worker A 保存 Checkpoint。
+8. 外部应用通过 SSE 订阅执行事件。
+9. Worker A 被强制终止。
+10. Runtime 检测到 Worker 失效，租约最终过期。
+11. Scheduler 重新分配任务。
+12. Worker B 创建新的 Attempt。
+13. Worker B 从最近一个有效 Checkpoint 恢复。
+14. Agent 继续执行并完成任务。
+15. Runtime 持久化最终结果并更新 Task 状态。
+16. SSE 客户端能够收到最终任务事件。
+17. 用户能够获取最终结果。
+18. Inspect 能够检查不同 Attempt 对应的执行轨迹。
+19. OTel 能够关联任务提交、调度、Worker 执行和 Agent 内部操作。
+
+这条场景必须通过真实 MySQL、独立 Worker 进程和故障注入完成验证。
+
+---
+
+## 9. M4 完成后的产品能力
+
+M4 完成后，AgentScope 将具备以下完整能力：
+
+| 里程碑 | 产品能力 |
+|---|---|
+| M1 | Agent 执行记录与离线重放 |
+| M2 | 执行轨迹检查、对比与回归评估 |
+| M3 | 通用 Go Agent 基础设施 SDK |
+| M4 | 分布式 Agent Runtime 与异步任务执行平台 |
+
+M4 最终交付：
+
+1. 独立部署的 Runtime Server。
+2. 可独立运行的 Worker。
+3. 完整的 Task / Attempt / Lease 管理体系。
+4. 基于 MySQL 的持久化任务队列。
+5. Agent 注册与执行机制。
+6. 显式 Checkpoint 与故障恢复协议。
+7. Transactional Outbox 与事件分发机制。
+8. TaskEvent 查询与 SSE 订阅。
+9. 基础身份认证和资源隔离。
+10. 分布式 OpenTelemetry。
+11. Docker Compose 部署方案。
+12. 完整的集成测试、故障注入测试和工程文档。
+
+最终，AgentScope 不仅能够让开发者在自己的 Go 应用中接入 Agent 基础设施，还能够提供一个独立的运行环境，统一管理 Agent 的异步执行任务。
+
+M4 的核心价值是：**将 Agent 的执行从一个进程内的函数调用，提升为具有持久化状态、调度能力、故障恢复和外部管理接口的后端任务系统。**

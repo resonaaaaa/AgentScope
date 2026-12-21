@@ -1,0 +1,1168 @@
+
+# 一、M4.1 的总体定位
+
+M4.1：Runtime Core & Task Management。
+
+它的交付物是一套独立的 Runtime 服务核心，负责接收、持久化、查询和管理 Agent 执行任务。
+
+我们先把系统边界明确下来。
+
+M3 的核心对象是 Run：
+
+```text
+Go Application
+      |
+      v
+AgentScope SDK
+      |
+      v
+     Run
+      |
+      +---- ModelCall
+      |
+      +---- ToolCall
+      |
+      +---- Recording
+      |
+      +---- OpenTelemetry
+```
+
+M4 引入 Runtime 后，架构变成：
+
+```text
+External Application
+        |
+        | HTTP API
+        v
++-----------------------+
+|    AgentScope Runtime |
+|                       |
+|    Task Management    |
+|    Task Service       |
+|    Task Repository    |
+|    Event Management   |
+|                       |
++-----------+-----------+
+            |
+            v
+          MySQL
+```
+
+后续 M4.2、M4.3 才会逐渐增加：
+
+```text
+       Runtime
+          |
+          v
+      Scheduler
+          |
+          v
+       Worker
+          |
+          v
+    AgentScope SDK
+          |
+          v
+         Run
+```
+
+因此，M4.1 不需要真正执行 Agent。
+
+它需要建立一个可靠的任务管理系统，让后续模块能够在其上工作。
+
+---
+
+# 二、领域模型设计
+
+这是整个模块最重要的部分。
+
+我建议 M4.1 建立五个核心领域对象：
+
+| 对象 | 职责 | 所属领域 |
+|---|---|---|
+| Task | 表示用户提交的一项异步执行任务 | Task Management |
+| Attempt | 表示 Task 的一次执行尝试 | Execution |
+| Run | 表示一次具体的 Agent 执行 | AgentScope SDK |
+| TaskEvent | 表示 Task 生命周期中的业务事件 | Event Management |
+| IdempotencyRecord | 记录幂等请求及其结果 | API / Task Management |
+
+另外，Worker 和 Lease 是 M4.2 的核心对象，M4.1 先确定它们与 Task、Attempt 的关系，不提前实现其完整生命周期。
+
+## 2.1 Task
+
+Task 是 Runtime 中最重要的业务实体。
+
+它具有独立的身份、执行配置、生命周期和最终结果。
+
+我建议将其分为五组属性。
+
+**Identity**
+
+```go
+type TaskIdentity struct {
+    ID      string
+    OwnerID string
+}
+```
+
+- ID：全局唯一 Task ID。
+- OwnerID：任务所属调用方。
+
+OwnerID 从请求身份上下文中获取，不允许客户端通过请求 Body 任意指定。
+
+**Definition**
+
+```go
+type TaskDefinition struct {
+    AgentType    string
+    AgentVersion string
+    Input        json.RawMessage
+    Config       json.RawMessage
+}
+```
+
+这里有一个重要设计：
+
+Task 必须保存完整的执行输入和配置快照。
+
+例如：
+
+```json
+{
+  "agent_type": "research-agent",
+  "agent_version": "v1.2.0",
+  "input": {
+    "topic": "Distributed Agent Runtime"
+  },
+  "config": {
+    "max_steps": 20,
+    "model": "deepseek-chat"
+  }
+}
+```
+
+为什么要这样设计？
+
+假设用户今天提交了任务，任务在队列中等待了十分钟。
+
+这十分钟内，Agent 的默认配置发生了变化。
+
+如果 Worker 执行时重新读取最新配置，就可能出现：
+
+用户提交时请求执行 A，实际执行时却变成 B。
+
+因此，我建议任务创建时冻结执行定义。
+
+**Execution Policy**
+
+```go
+type ExecutionPolicy struct {
+    Priority    int
+    MaxAttempts int
+    Timeout     time.Duration
+    Deadline    *time.Time
+}
+```
+
+- Priority：任务优先级。
+- MaxAttempts：最大执行尝试次数。
+- Timeout：单次执行允许的最长时间。
+- Deadline：任务整体截止时间。
+
+需要区分 Timeout 和 Deadline：
+
+Timeout 限制一次 Attempt。
+
+Deadline 限制整个 Task 的生命周期。
+
+**State**
+
+```go
+type TaskState struct {
+    Status           TaskStatus
+    CurrentAttemptID *string
+    Version          uint64
+}
+```
+
+Version 用于乐观并发控制和状态变更检测。
+
+**Timestamps**
+
+```go
+type TaskTimestamps struct {
+    CreatedAt  time.Time
+    UpdatedAt  time.Time
+    StartedAt  *time.Time
+    FinishedAt *time.Time
+}
+```
+
+最终的 Task 可以组合这些属性。
+
+不一定要在代码中真的拆成五个结构体，但领域概念应该保持清晰。
+
+## 2.2 Attempt
+
+Attempt 是一次实际执行尝试。
+
+一个 Task 可以有多个 Attempt：
+
+```text
+Task
+ |
+ +---- Attempt 1: Failed
+ |
+ +---- Attempt 2: Failed
+ |
+ +---- Attempt 3: Succeeded
+```
+
+建议结构：
+
+```go
+type Attempt struct {
+    ID           string
+    TaskID       string
+    WorkerID     *string
+    RunID        *string
+    Status       AttemptStatus
+    FencingToken uint64
+
+    StartedAt  *time.Time
+    FinishedAt *time.Time
+
+    ErrorCode    *string
+    ErrorMessage *string
+}
+```
+
+其中：
+
+- AttemptID：一次执行尝试的唯一身份。
+- WorkerID：负责执行的 Worker。
+- RunID：关联的 AgentScope Run。
+- FencingToken：用于识别执行权的新旧。
+- Error：保存本次尝试失败的信息。
+
+这里需要注意：
+
+Attempt 不应该直接嵌入 Run 对象。
+
+它只保存 RunID，通过现有的 M3 存储能力查询执行记录。
+
+这样 Runtime 不会与 M3 Recording 的内部数据结构产生不必要的耦合。
+
+**M4.1 暂时不实现 Attempt 的执行逻辑。**
+
+但是需要在整体领域模型中明确它的存在，避免以后把 Task 和 Run 混成一个对象。
+
+## 2.3 TaskEvent
+
+TaskEvent 表示 Runtime 观察到的业务事件。
+
+例如：
+
+```text
+TaskCreated
+TaskScheduled
+AttemptStarted
+AttemptFailed
+TaskRetrying
+TaskSucceeded
+TaskFailed
+TaskCancelRequested
+TaskCancelled
+```
+
+注意，TaskEvent 和 M3 的 ExecutionEvent 是不同的东西。
+
+| 比较 | TaskEvent | ExecutionEvent |
+|---|---|---|
+| 所属系统 | Runtime | SDK |
+| 描述对象 | Task 生命周期 | Agent 内部执行 |
+| 典型事件 | TaskCreated | ModelCallStarted |
+| 数据来源 | Runtime | AgentScope SDK |
+| 用途 | 状态查询、SSE | Replay、Inspect、Diff |
+
+两者可以通过 TaskID、AttemptID 和 RunID 关联。
+
+但不应该直接混用。
+
+## 2.4 IdempotencyRecord
+
+用于解决客户端重复提交问题。
+
+例如：
+
+```http
+POST /v1/tasks
+Idempotency-Key: abc123
+```
+
+客户端发送请求后网络超时，不知道任务是否已经创建，于是重试。
+
+Runtime 应当返回之前创建的 Task，而不是再创建一个。
+
+建议结构：
+
+```go
+type IdempotencyRecord struct {
+    OwnerID      string
+    Key          string
+    RequestHash  string
+    TaskID       string
+    CreatedAt    time.Time
+    ExpiresAt    time.Time
+}
+```
+
+唯一约束：
+
+```sql
+UNIQUE KEY uq_idempotency_owner_key (owner_id, idempotency_key)
+```
+
+具体幂等规则：
+
+| 情况 | 行为 |
+|---|---|
+| 首次提交 | 创建 Task |
+| 相同 Key、相同请求 | 返回原 Task |
+| 相同 Key、不同请求 | 返回 409 Conflict |
+| 不同 Owner、相同 Key | 独立处理 |
+| Key 已过期 | 按新请求处理 |
+
+幂等记录与 Task 必须在同一个事务中创建。
+
+---
+
+# 三、Task 状态机
+
+我建议采用以下状态：
+
+| 状态 | 含义 |
+|---|---|
+| Pending | 已创建，等待调度 |
+| Running | 正在执行 |
+| CancelRequested | 已收到取消请求，等待执行方确认 |
+| Succeeded | 执行成功 |
+| Failed | 执行失败 |
+| Cancelled | 已取消 |
+
+状态转换：
+
+```text
+                 Create
+                    |
+                    v
+                 Pending
+                /       \
+               /         \
+              v           v
+          Cancelled     Running
+                         / |  \
+                        /  |   \
+                       v   v    v
+                  Succeeded Failed CancelRequested
+                                      |
+                                      v
+                                  Cancelled
+```
+
+实际还需要支持重试：
+
+```text
+Running
+   |
+   | Attempt Failed
+   |
+   v
+Pending
+   |
+   | Scheduler
+   |
+   v
+Running
+```
+
+这里有个重要判断：
+
+**我不建议引入 Scheduled 状态。**
+
+原因是任务被调度器发现、进入候选队列、被某个 Worker 领取，这些过程未必都值得成为持久化 Task 状态。
+
+Pending 表示等待执行。
+
+Running 表示已经有有效执行尝试。
+
+调度过程中的细节由 Scheduler、Attempt 和 Lease 表达即可。
+
+这样状态机更简单。
+
+### 状态转换规则
+
+| 当前状态 | 目标状态 | 触发条件 |
+|---|---|---|
+| Pending | Running | Worker 成功领取 |
+| Pending | Cancelled | 用户取消 |
+| Running | Succeeded | 执行成功 |
+| Running | Failed | 不可重试或超过最大尝试次数 |
+| Running | Pending | 执行失败但允许重试 |
+| Running | CancelRequested | 用户请求取消 |
+| CancelRequested | Cancelled | 执行方确认取消 |
+| CancelRequested | Succeeded | 取消前已经完成 |
+| CancelRequested | Failed | 执行最终以失败结束 |
+
+其中，`CancelRequested → Succeeded` 需要允许。
+
+例如用户发出取消请求时，Agent 可能已经完成执行，只是结果提交与取消请求发生了竞争。
+
+最终状态必须由服务端根据实际提交顺序和状态转换规则决定。
+
+状态机应当集中定义，不能让各个 Handler 自行修改状态。
+
+---
+
+# 四、数据库设计
+
+我建议 M4.1 使用 MySQL 8.0，继续沿用 M3 的 `database/sql` 和现有迁移体系。
+
+初步设计五张表。
+
+## 4.1 tasks
+
+保存任务主体。
+
+```sql
+CREATE TABLE tasks (
+    id VARCHAR(36) NOT NULL,
+    owner_id VARCHAR(64) NOT NULL,
+
+    agent_type VARCHAR(128) NOT NULL,
+    agent_version VARCHAR(64) NOT NULL,
+
+    input JSON NOT NULL,
+    config JSON NOT NULL,
+
+    priority INT NOT NULL DEFAULT 0,
+    max_attempts INT NOT NULL DEFAULT 3,
+
+    timeout_seconds BIGINT NOT NULL,
+    deadline_at DATETIME(6) NULL,
+
+    status VARCHAR(32) NOT NULL,
+    current_attempt_id VARCHAR(36) NULL,
+
+    version BIGINT UNSIGNED NOT NULL DEFAULT 1,
+
+    created_at DATETIME(6) NOT NULL,
+    updated_at DATETIME(6) NOT NULL,
+    started_at DATETIME(6) NULL,
+    finished_at DATETIME(6) NULL,
+
+    PRIMARY KEY (id),
+
+    KEY idx_tasks_owner_created (
+        owner_id,
+        created_at,
+        id
+    ),
+
+    KEY idx_tasks_status_priority (
+        status,
+        priority,
+        created_at,
+        id
+    )
+);
+```
+
+这里有几个设计考虑：
+
+- OwnerID 与查询索引结合，支持资源隔离。
+- Status、Priority 和 CreatedAt 为后续 Scheduler 提供查询基础。
+- Version 用于并发状态更新。
+- CurrentAttemptID 用于快速定位当前执行尝试。
+
+`current_attempt_id` 暂时不设置外键，避免与 Attempt 的创建形成循环依赖。
+
+## 4.2 task_attempts
+
+保存每一次执行尝试。
+
+```sql
+CREATE TABLE task_attempts (
+    id VARCHAR(36) NOT NULL,
+    task_id VARCHAR(36) NOT NULL,
+
+    worker_id VARCHAR(64) NULL,
+    run_id VARCHAR(36) NULL,
+
+    attempt_number INT NOT NULL,
+    fencing_token BIGINT UNSIGNED NOT NULL DEFAULT 0,
+
+    status VARCHAR(32) NOT NULL,
+
+    started_at DATETIME(6) NULL,
+    finished_at DATETIME(6) NULL,
+
+    error_code VARCHAR(64) NULL,
+    error_message TEXT NULL,
+
+    created_at DATETIME(6) NOT NULL,
+
+    PRIMARY KEY (id),
+
+    UNIQUE KEY uq_task_attempt_number (
+        task_id,
+        attempt_number
+    ),
+
+    KEY idx_attempt_task_created (
+        task_id,
+        created_at
+    ),
+
+    CONSTRAINT fk_attempt_task
+        FOREIGN KEY (task_id)
+        REFERENCES tasks(id)
+);
+```
+
+注意这里的 `attempt_number`。
+
+它能保证同一个 Task 的尝试次数具有稳定的顺序。
+
+## 4.3 task_events
+
+保存 Task 的完整业务事件历史。
+
+```sql
+CREATE TABLE task_events (
+    id VARCHAR(36) NOT NULL,
+    task_id VARCHAR(36) NOT NULL,
+
+    sequence BIGINT UNSIGNED NOT NULL,
+    event_type VARCHAR(64) NOT NULL,
+    payload JSON NOT NULL,
+
+    created_at DATETIME(6) NOT NULL,
+
+    PRIMARY KEY (id),
+
+    UNIQUE KEY uq_task_event_sequence (
+        task_id,
+        sequence
+    ),
+
+    KEY idx_task_events_created (
+        task_id,
+        created_at
+    ),
+
+    CONSTRAINT fk_event_task
+        FOREIGN KEY (task_id)
+        REFERENCES tasks(id)
+);
+```
+
+这里的 Sequence 很重要。
+
+同一个 Task 的事件必须能够形成稳定的顺序：
+
+```text
+Task A
+
+Sequence 1: TaskCreated
+Sequence 2: TaskScheduled
+Sequence 3: AttemptStarted
+Sequence 4: AttemptFailed
+Sequence 5: TaskRetrying
+Sequence 6: AttemptStarted
+Sequence 7: TaskSucceeded
+```
+
+Sequence 将来直接用于 SSE 的断线续传。
+
+## 4.4 task_idempotency
+
+保存幂等记录。
+
+```sql
+CREATE TABLE task_idempotency (
+    owner_id VARCHAR(64) NOT NULL,
+    idempotency_key VARCHAR(128) NOT NULL,
+
+    request_hash CHAR(64) NOT NULL,
+    task_id VARCHAR(36) NOT NULL,
+
+    created_at DATETIME(6) NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+
+    PRIMARY KEY (owner_id, idempotency_key),
+
+    KEY idx_idempotency_expiry (expires_at)
+);
+```
+
+## 4.5 outbox_events
+
+保存等待异步投递的事件。
+
+```sql
+CREATE TABLE outbox_events (
+    id VARCHAR(36) NOT NULL,
+    event_id VARCHAR(36) NOT NULL,
+
+    status VARCHAR(32) NOT NULL DEFAULT 'Pending',
+
+    attempts INT NOT NULL DEFAULT 0,
+    available_at DATETIME(6) NOT NULL,
+
+    published_at DATETIME(6) NULL,
+    created_at DATETIME(6) NOT NULL,
+
+    PRIMARY KEY (id),
+
+    UNIQUE KEY uq_outbox_event (event_id),
+
+    KEY idx_outbox_dispatch (
+        status,
+        available_at,
+        id
+    )
+);
+```
+
+这里我建议采用：
+
+**TaskEvent 保存业务事实，Outbox 保存事件投递状态。**
+
+两者通过 EventID 关联。
+
+这样未来 Dispatcher 可以独立重试，不需要修改已经产生的 TaskEvent。
+
+---
+
+# 五、事务设计
+
+这一部分是 M4.1 最能体现后端工程能力的地方。
+
+我建议将 Task Service 设计为事务组织者。
+
+Repository 只负责数据访问，不自行决定业务事务边界。
+
+## 5.1 创建任务
+
+整个创建流程必须在一个事务内完成。
+
+```text
+CreateTask
+    |
+    v
+BEGIN
+    |
+    v
+检查幂等键
+    |
+    v
+INSERT tasks
+    |
+    v
+INSERT task_events
+    |
+    v
+INSERT outbox_events
+    |
+    v
+INSERT task_idempotency
+    |
+    v
+COMMIT
+```
+
+任何一步失败，整个事务回滚。
+
+这能保证：
+
+- 不存在已经创建但没有事件记录的任务。
+- 不存在幂等记录指向不存在任务的情况。
+- 不存在只有 Outbox、没有对应 Task 的情况。
+
+并发请求使用唯一约束解决幂等键竞争。
+
+如果发生唯一键冲突，回滚当前事务，然后读取已存在的幂等记录并比较 RequestHash。
+
+## 5.2 取消任务
+
+取消任务也必须经过事务。
+
+```text
+CancelTask
+    |
+    v
+BEGIN
+    |
+    v
+SELECT Task FOR UPDATE
+    |
+    v
+检查 OwnerID
+    |
+    v
+检查当前状态
+    |
+    v
+执行状态转换
+    |
+    +---- Update Task
+    |
+    +---- Insert TaskEvent
+    |
+    +---- Insert OutboxEvent
+    |
+    v
+COMMIT
+```
+
+如果任务已经完成：
+
+- 已经 Succeeded：返回当前任务状态。
+- 已经 Failed：返回当前任务状态。
+- 已经 Cancelled：取消请求幂等成功。
+
+如果任务正在运行：
+
+- 转换为 CancelRequested。
+- 后续由 Worker 响应取消请求。
+
+如果任务还在 Pending：
+
+- 直接转换为 Cancelled。
+
+## 5.3 并发控制
+
+我建议采用：
+
+**悲观锁保护关键状态转换 + 乐观版本号辅助更新。**
+
+为什么两者都要？
+
+悲观锁用于处理需要读取当前状态、检查业务条件、连续修改多张表的事务。
+
+例如取消任务。
+
+乐观版本号适合快速检测过期状态更新，尤其是未来 Worker 提交执行结果时。
+
+典型 SQL：
+
+```sql
+UPDATE tasks
+SET
+    status = ?,
+    version = version + 1,
+    updated_at = ?
+WHERE id = ?
+  AND status = ?
+  AND version = ?;
+```
+
+如果 `RowsAffected() == 0`，说明状态已经发生变化，当前操作不能继续按照旧状态执行。
+
+另外，M4.2 会引入 `FOR UPDATE SKIP LOCKED`，专门解决多个 Worker 领取任务时的竞争。
+
+M4.1 不需要提前实现这个调度逻辑。
+
+---
+
+# 六、模块与包结构
+
+考虑到你已经重构了 AgentScope 的项目结构，我建议 M4 不要直接把 Runtime 代码塞进现有 SDK 根包。
+
+SDK 与 Runtime 应当保持清晰边界。
+
+建议新增：
+
+```text
+cmd/
+  agentscope/
+  agentscope-runtime/
+
+runtime/
+  domain/
+    task.go
+    attempt.go
+    event.go
+    status.go
+    errors.go
+
+  application/
+    task_service.go
+    task_query.go
+    task_cancel.go
+    idempotency.go
+
+  ports/
+    task_repository.go
+    attempt_repository.go
+    event_repository.go
+    idempotency_repository.go
+    transaction.go
+
+  transport/
+    http/
+      handler.go
+      routes.go
+      middleware.go
+      dto.go
+      error.go
+
+  infrastructure/
+    mysql/
+      task_repository.go
+      attempt_repository.go
+      event_repository.go
+      idempotency_repository.go
+      transaction.go
+
+  config/
+    config.go
+
+  server/
+    server.go
+    lifecycle.go
+```
+
+这里有一个值得强调的设计：
+
+**接口由使用接口的上层定义，MySQL 负责实现接口。**
+
+例如：
+
+```go
+type TaskRepository interface {
+    Create(ctx context.Context, task Task) error
+
+    GetByID(
+        ctx context.Context,
+        id string,
+    ) (Task, error)
+
+    List(
+        ctx context.Context,
+        filter TaskFilter,
+    ) (TaskPage, error)
+
+    UpdateState(
+        ctx context.Context,
+        task Task,
+        expectedVersion uint64,
+    ) error
+}
+```
+
+事务接口：
+
+```go
+type UnitOfWork interface {
+    DoWithinTx(
+        ctx context.Context,
+        fn func(ctx context.Context) error,
+    ) error
+}
+```
+
+注意，真正的事务内部，所有 Repository 必须使用同一个事务上下文。
+
+不能出现 TaskRepository 使用事务连接，而 EventRepository 意外使用普通 DB 连接的情况。
+
+另外，建议沿用你在 M3 中已经形成的错误分类和存储实现风格，不另起一套完全不同的基础设施。
+
+---
+
+# 七、HTTP API 设计
+
+M4.1 提供以下接口。
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| POST | `/v1/tasks` | 创建任务 |
+| GET | `/v1/tasks` | 分页查询任务 |
+| GET | `/v1/tasks/{id}` | 查询任务 |
+| POST | `/v1/tasks/{id}/cancel` | 取消任务 |
+| GET | `/v1/tasks/{id}/attempts` | 查询执行历史 |
+| GET | `/v1/tasks/{id}/events` | 查询事件历史 |
+
+其中 Attempts 接口可以在 M4.1 先建立 API 契约，具体执行数据由 M4.2、M4.3 填充。
+
+Events 接口先提供持久化事件查询，不提供 SSE。SSE 属于 M4.5。
+
+### 创建任务
+
+请求：
+
+```http
+POST /v1/tasks
+Idempotency-Key: abc123
+Content-Type: application/json
+```
+
+```json
+{
+  "agent_type": "research-agent",
+  "agent_version": "v1.2.0",
+  "input": {
+    "topic": "AgentScope"
+  },
+  "config": {
+    "max_steps": 20
+  },
+  "execution_policy": {
+    "priority": 5,
+    "max_attempts": 3,
+    "timeout_seconds": 300
+  }
+}
+```
+
+响应：
+
+```json
+{
+  "task_id": "019...",
+  "status": "pending",
+  "created_at": "2026-12-21T10:00:00Z"
+}
+```
+
+HTTP Status：
+
+- 201：新任务创建成功。
+- 200：幂等重放，返回原任务。
+- 400：请求格式或参数错误。
+- 409：幂等键冲突。
+- 503：数据库或依赖暂时不可用。
+
+### 查询任务
+
+```http
+GET /v1/tasks/{id}
+```
+
+返回：
+
+```json
+{
+  "task_id": "019...",
+  "agent_type": "research-agent",
+  "status": "running",
+  "current_attempt_id": "019...",
+  "created_at": "...",
+  "started_at": "..."
+}
+```
+
+### 查询列表
+
+```http
+GET /v1/tasks?status=pending&limit=20
+```
+
+建议采用 Cursor Pagination。
+
+排序固定为：
+
+```sql
+ORDER BY created_at DESC, id DESC
+```
+
+游标携带最后一条记录的 `created_at` 和 `id`。
+
+这样比 OFFSET 更适合未来大量任务记录的查询场景。
+
+### 取消任务
+
+```http
+POST /v1/tasks/{id}/cancel
+```
+
+不建议使用 DELETE。
+
+取消是一个业务状态转换，Task 的历史记录仍然需要保留。
+
+---
+
+# 八、错误处理
+
+继续沿用 AgentScope 现有的统一错误设计。
+
+建议 Runtime 定义以下业务错误：
+
+| 错误 | HTTP |
+|---|---:|
+| ErrTaskNotFound | 404 |
+| ErrInvalidTaskInput | 400 |
+| ErrTaskStateConflict | 409 |
+| ErrIdempotencyConflict | 409 |
+| ErrTaskAlreadyFinished | 409 或返回当前状态 |
+| ErrUnauthorized | 401 |
+| ErrForbidden | 403 |
+| ErrStorageUnavailable | 503 |
+| ErrInternal | 500 |
+
+这里有一个安全细节：
+
+查询一个不存在的 Task 和查询一个不属于自己的 Task，可以统一返回 404。
+
+避免通过接口探测其他 Owner 是否拥有某个 Task。
+
+此外：
+
+- 数据库错误不能直接暴露给客户端。
+- 内部错误应保留底层 Cause。
+- 请求必须携带 RequestID。
+- 日志记录 TaskID、OwnerID 和请求身份，但不能随意输出 Input 中的敏感数据。
+
+---
+
+# 九、测试体系
+
+M4.1 必须建立完整的测试矩阵。
+
+我建议至少分为四层。
+
+| 层级 | 测试范围 |
+|---|---|
+| Unit | Task 状态机、参数校验、幂等 Hash、错误映射 |
+| Component | TaskService、事务组织、DTO 转换 |
+| Integration | 真实 MySQL、事务回滚、唯一约束、并发竞争 |
+| HTTP Integration | API 状态码、请求响应、分页、权限隔离 |
+
+重点测试：
+
+**E01：正常创建任务**
+
+验证 Task、TaskEvent、Outbox、IdempotencyRecord 同时成功。
+
+**E02：创建任务中途失败**
+
+模拟 Outbox 插入失败，确认 Task 也被回滚。
+
+**E03：幂等重复提交**
+
+并发提交 100 个相同请求，只允许创建一个 Task。
+
+**E04：幂等键参数冲突**
+
+相同 Key、不同 RequestHash，必须返回 409。
+
+**E05：并发取消**
+
+100 个请求同时取消同一 Task，最终只能产生一个有效的取消状态转换。
+
+**E06：取消与执行完成竞争**
+
+模拟取消请求与成功提交同时发生，验证最终状态符合状态机规则。
+
+**E07：Owner 隔离**
+
+不同 Owner 不能查询、取消或读取彼此的任务。
+
+**E08：分页稳定性**
+
+大量相同时间戳的 Task 不能在游标翻页时重复或遗漏。
+
+**E09：事件顺序**
+
+同一 Task 的事件 Sequence 必须严格递增，不能重复。
+
+**E10：数据库故障**
+
+验证数据库不可用、事务失败和连接中断时的错误处理。
+
+此外，CI 必须运行：
+
+```powershell
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+真实 MySQL 集成测试继续沿用你现有的测试环境和 CI 组织方式。
+
+---
+
+# 十、M4.1 的交付边界
+
+我把上面的设计归纳为最终交付物：
+
+| 编号 | 交付物 | 内容 |
+|---|---|---|
+| D01 | Runtime Domain | Task、Attempt、TaskEvent、状态机 |
+| D02 | Runtime Storage | MySQL Repository 与迁移 |
+| D03 | Transaction Management | Unit of Work、事务边界 |
+| D04 | Task Service | 创建、查询、取消 |
+| D05 | Idempotency | 幂等提交与冲突检测 |
+| D06 | Event Persistence | TaskEvent 与 Outbox |
+| D07 | HTTP API | 创建、查询、取消、历史查询 |
+| D08 | Error Handling | 统一错误映射 |
+| D09 | Integration Tests | 真实 MySQL 与 HTTP 集成测试 |
+| D10 | Documentation | API 文档、架构设计、工作记录 |
+
+完成后，系统应当能够：
+
+```text
+Client
+  |
+  | POST /v1/tasks
+  v
+Runtime
+  |
+  +---- Validate Request
+  |
+  +---- Check Idempotency
+  |
+  +---- Create Task
+  |
+  +---- Create TaskEvent
+  |
+  +---- Create Outbox Event
+  |
+  v
+MySQL
+  |
+  v
+201 Created
+```
+
+此时任务进入 Pending。
+
+等待 M4.2 的 Scheduler 接管。
+
+---
+
+### 决策 D01：Agent 版本冻结策略
+
+创建任务时，如何确定 Agent 的执行版本？
+
+我建议保存 AgentType + AgentVersion + Config Snapshot + SchemaVersion | 执行定义最完整，但版本管理和兼容性要求更高 |
+
+因为 Runtime 的任务可能等待较长时间，甚至经历多次 Worker 重试。执行定义必须稳定。
+
+### 决策 D02：任务输入和配置的存储方式
+
+使用混合模式，普通任务直接 JSON，大型 Payload 外置 
+
+### 决策 D03：TaskEvent 与 Outbox 的存储关系
+
+TaskEvent 和 Outbox 分表，通过 EventID 关联，理由是两个对象具有不同生命周期：
+
+- TaskEvent 是不可变的业务历史。
+- Outbox 是可重试的投递任务。
+
+将它们分开更容易维护。
+
+### 决策 D04：Task ID 的生成方式
+
+|使用UUIDv7 | 时间有序，适合数据库索引 | 需要可靠的 UUIDv7 实现 
