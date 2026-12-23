@@ -1,6 +1,8 @@
-# AgentScope Runtime · M4.3
+# AgentScope Runtime · M4.4
 
 Runtime 接收任务并持久化调度状态。独立 Worker 领取任务，为每个 Attempt 创建一个 SDK Run，执行本地 Agent，再向 Runtime 提交结果。任务事件通过 HTTP 分页读取，暂未开放 SSE 或投递 Outbox。
+
+从 M4.3 升级时，先执行 Runtime 迁移 `004_checkpoint`，再升级服务和 Worker。M3 记录库无需新增表。已有 Agent 可以继续从头执行。
 
 ## 启动服务
 
@@ -65,6 +67,9 @@ Invoke-RestMethod -Uri "$url/$id/events?after=0&limit=20" -Headers $headers
 | POST /v1/tasks/{id}/cancel | 200，返回当前详情。待执行时直接 cancelled，执行中进入 cancel_requested，重复取消和终态保持不变 |
 | GET /v1/tasks/{id}/result | 成功后返回 task_id、attempt_id、result 和 created_at。尚无结果或无权限时返回 404 |
 | GET /v1/tasks/{id}/attempts | 200，attempts 按尝试编号升序。尚未领取时返回空数组 |
+| GET /v1/tasks/{id}/checkpoints | 返回快照元数据，按 sequence 升序，支持 after 和 limit，不返回业务状态 |
+| POST /v1/tasks/{id}/checkpoints/{checkpoint}/select | 在 pending 期间选择本任务的历史恢复点，成功返回 204 |
+| DELETE /v1/tasks/{id}/checkpoints | 只允许清理已成功、失败或取消任务的全部快照及其载荷，成功返回 204 |
 | GET /v1/tasks/{id}/events | 200，events 按 sequence 升序，after 为排他的上次序号，默认 0 |
 
 - 必填 agent_type、agent_version、非 null 的 input。config 需为对象，默认 `{}`。schema_version 默认 `1`。策略默认优先级 0、最多 3 次尝试、单次超时 300 秒。可传未来的 RFC3339 时间 execution_policy.deadline_at，精度为微秒。超时、尝试次数和截止时间本期仅冻结，尚无后台执行或过期扫描。
@@ -89,6 +94,10 @@ Invoke-RestMethod -Uri "$url/$id/events?after=0&limit=20" -Headers $headers
 | /attempts/{id}/complete | 额外提交 result，必须是有效 JSON，原始和规范化大小均不得超过 1 MiB |
 | /attempts/{id}/fail | 额外提交 `"error":{"code":"rate_limited","message":"retry later","retryable":true}`。SDK 启动失败时可省略尚未绑定的 run_id |
 | /attempts/{id}/cancel | 确认用户已经请求的取消，不能用于主动放弃任务 |
+| /attempts/{id}/checkpoints/save | 提交 fencing_token、request_id 和 state，返回 checkpoint 元数据 |
+| /attempts/{id}/checkpoints/load | 提交 fencing_token，默认返回最新快照，可用 checkpoint_id 指定本任务的历史记录 |
+| /attempts/{id}/effects/record | 提交 fencing_token、effect_key 和 output，记录已完成操作 |
+| /attempts/{id}/effects/lookup | 提交 fencing_token 和 effect_key，查找已记录的 output |
 
 终态提交成功返回 204。Runtime 保存操作及规范化请求的摘要。相同身份、Attempt 和令牌重放同一结果仍返回 204，不同结果返回 409。未提交过结果的旧租约不能用来写入。Worker 在网络中断或服务端错误时用同一份提交重试，最长 12 秒。
 
@@ -103,6 +112,42 @@ Invoke-RestMethod -Uri "$url/$id/events?after=0&limit=20" -Headers $headers
 对明确可重试的错误返回 `*worker.AgentError` 并设置 Retryable。Message 会出现在 Owner 的尝试历史中，只填写可公开的摘要。Cause 留在进程内。普通错误默认不重试，网络超时和 SDK 记录不可用会建议重试。Runtime 根据取消状态、截止时间和最大尝试次数作最终决定。
 
 收到退出信号后停止领取并请求排空。关闭宽限期内允许现有任务完成，超期取消上下文并释放执行权。Agent 应响应 ctx.Done()。Worker 最多额外等待 2 秒让 Agent 返回，无法强制停止忽略取消的 Go 代码。系统提供至少一次执行，外部写操作应自行去重。
+
+## 保存与恢复业务状态
+
+Agent 在明确的业务边界保存完整状态。下面的代码放在 Execute 内，`e` 是 Worker 注入的 `*worker.Execution`。首次执行时 Resume 返回 nil。恢复时返回本次 Attempt 启动时选定的独立副本。Latest 会查询数据库当前最新的快照，可能与显式选择的历史恢复点不同。
+
+```go
+var state struct {
+    Next int `json:"next"`
+}
+if cp := e.Checkpoint().Resume(); cp != nil {
+    if err := json.Unmarshal(cp.State, &state); err != nil {
+        return nil, err
+    }
+}
+// 完成一个业务步骤后，保存下一步的位置及继续执行所需的数据。
+state.Next++
+raw, err := json.Marshal(state)
+if err != nil {
+    return nil, err
+}
+if _, err := e.Checkpoint().Save(ctx, raw); err != nil {
+    return nil, err
+}
+```
+
+Save 为一次逻辑保存生成请求 ID，传输失败时复用。Agent 需要跨多次方法调用重试时使用 SaveWithID，相同 Attempt 内的同一 ID 只能对应同一份状态。状态必须是非 null JSON，规范化前后都不超过 1 MiB。Runtime 在任务行锁内分配独立序号，校验 Worker、当前 Attempt、令牌和租期。同一任务的序号跨 Attempt 递增。最新载荷缺失或摘要不符会报告 checkpoint_corrupt，不会回退到旧状态。
+
+恢复默认选择最新快照。要从历史位置开始，可在任务重新排队且尚未领取时调用 select。选择持续到成功保存新快照。每次 Start 固定来源，重复 Start 不会改变它。Attempt 和新 Run 的元数据记录 resume_checkpoint_id，新的 SDK 事件序号从 1 开始。清理快照不删除 Run、Attempt、任务结果或副作用日志。当前只支持显式清理。
+
+Agent 类型、版本或 Schema 不匹配时拒绝恢复。需要转换同类型的旧状态时，先注册目标 Factory，再调用 [Registry.RegisterMigration](../worker/checkpoint.go) 指定来源、目标与直接转换函数。转换只影响当前读取的状态，元数据保留原生产者版本。任务定义仍然冻结，注册迁移不会改变调度目标。
+
+对会产生外部副作用的步骤，先用 `e.Effects().Lookup(ctx, key)` 检查此前已确认的结果，外部操作成功后用 `e.Effects().Record(ctx, key, output)` 记录。键在同一任务的所有 Attempt 间共享，应唯一标识业务操作及参数。相同键写入不同结果会冲突。日志与快照独立，回到历史位置不会撤销外部操作。对并发调用或外部成功后、日志提交前的崩溃，仍需外部系统支持幂等。
+
+### 复现跨进程恢复
+
+按上文启动两个不同身份的 Worker。创建 echo 任务时更换 Idempotency-Key，将 config 改为 `{"checkpoint":true,"delay_ms":90000}`。示例在工具完成后保存输出，随后等待 90 秒。查询 checkpoints 确认提交，再强制终止持有租约的进程。租约到期后，另一个进程读取已保存输出并完成任务。对照 attempts 中的两个 run_id，可看到第二次执行跳过了模型和工具调用。只在测试环境中进行此实验。
 
 ## 设计与存储
 
@@ -124,4 +169,4 @@ $env:AGENTSCOPE_RUNTIME_TEST_DSN = 'user:password@tcp(127.0.0.1:3306)/runtime_te
 go test -race -count=1 -v ./worker ./runtime/...
 ```
 
-使用独立测试库，测试会写入合成任务并主动断开自己的事务连接。未提供测试 DSN 时跳过真实 MySQL 用例。Linux CI 使用 MySQL 8.0 并检查 TestRuntimeMySQL、TestSchedulerMySQL、TestExecutionMySQL 和 TestWorkerProcesses 实际通过。进程测试会构建 Worker、丢弃领取和结果响应，终止一个子进程并等待真实租约过期和接管。
+使用独立测试库，测试会写入合成任务并主动断开自己的事务连接。未提供测试 DSN 时跳过真实 MySQL 用例。Linux CI 使用 MySQL 8.0 并检查 TestRuntimeMySQL、TestSchedulerMySQL、TestExecutionMySQL、TestCheckpointMySQL 和 TestWorkerProcesses 实际通过。进程测试会构建 Worker、丢弃领取和结果响应，终止一个子进程并等待真实租约过期和接管。

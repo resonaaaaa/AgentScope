@@ -1,6 +1,6 @@
 # AgentScope 文档索引
 
-[M4.3 Runtime 与 Worker](../runtime/README.md) · 支持 Agent 执行、SDK 记录、任务重试和结果查询。
+[M4.4 Runtime 与 Worker](../runtime/README.md) · 支持 Agent 执行、SDK 记录、持久化快照和跨进程恢复。
 
 [现行架构](architecture/README.md) · [命令指南](guides/README.md) · [实现参考](reference/README.md)
 

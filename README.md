@@ -1,6 +1,6 @@
 # AgentScope
 
-[M4.3 Runtime 与 Worker](runtime/README.md) · 支持 Agent 执行、SDK 记录、任务重试和结果查询。
+[M4.4 Runtime 与 Worker](runtime/README.md) · 支持 Agent 执行、SDK 记录、持久化快照和跨进程恢复。
 
 **面向 Go Agent 开发者的执行调试与离线重放平台 | Execution Debugging & Deterministic Replay Platform for Go Agents**
 
