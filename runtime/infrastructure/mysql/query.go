@@ -91,7 +91,7 @@ func (s *Store) Events(ctx context.Context, owner, id string, after uint64, limi
 }
 
 func (s *Store) Attempts(ctx context.Context, owner, id string) ([]d.Attempt, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.task_id,a.worker_id,a.run_id,a.attempt_number,a.fencing_token,a.status,a.created_at,a.started_at,a.finished_at,a.error_code,a.error_message
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.task_id,a.worker_id,a.run_id,IFNULL(a.resume_checkpoint_id,''),a.attempt_number,a.fencing_token,a.status,a.created_at,a.started_at,a.finished_at,a.error_code,a.error_message
  FROM task_attempts a JOIN tasks t ON t.id=a.task_id WHERE t.owner_id=? AND a.task_id=? ORDER BY a.attempt_number`, owner, id)
 	if err != nil {
 		return nil, storage(err)
@@ -100,7 +100,7 @@ func (s *Store) Attempts(ctx context.Context, owner, id string) ([]d.Attempt, er
 	out := []d.Attempt{}
 	for rows.Next() {
 		var a d.Attempt
-		if err := rows.Scan(&a.ID, &a.TaskID, &a.WorkerID, &a.RunID, &a.Number, &a.FencingToken, &a.Status, &a.CreatedAt, &a.StartedAt, &a.FinishedAt, &a.ErrorCode, &a.ErrorMessage); err != nil {
+		if err := rows.Scan(&a.ID, &a.TaskID, &a.WorkerID, &a.RunID, &a.ResumeCheckpointID, &a.Number, &a.FencingToken, &a.Status, &a.CreatedAt, &a.StartedAt, &a.FinishedAt, &a.ErrorCode, &a.ErrorMessage); err != nil {
 			return nil, storage(err)
 		}
 		out = append(out, a)

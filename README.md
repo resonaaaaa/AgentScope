@@ -1,6 +1,6 @@
 # AgentScope
 
-[M4.2 Runtime 与 Worker](runtime/README.md) · 支持任务管理、并发领取、租约续期和故障回收。
+[M4.5 Runtime 与 Worker](runtime/README.md) · 支持持久化执行、跨进程恢复、SSE 事件订阅和分布式追踪。
 
 **面向 Go Agent 开发者的执行调试与离线重放平台 | Execution Debugging & Deterministic Replay Platform for Go Agents**
 

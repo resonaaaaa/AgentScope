@@ -40,18 +40,24 @@ type Worker struct {
 }
 
 type Lease struct {
-	TaskID       string    `json:"task_id"`
-	AttemptID    string    `json:"attempt_id"`
-	WorkerID     string    `json:"worker_id"`
-	FencingToken uint64    `json:"fencing_token"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	RenewedAt    time.Time `json:"renewed_at"`
+	ResumeCheckpointID string    `json:"resume_checkpoint_id,omitempty"`
+	TaskID             string    `json:"task_id"`
+	AttemptID          string    `json:"attempt_id"`
+	WorkerID           string    `json:"worker_id"`
+	FencingToken       uint64    `json:"fencing_token"`
+	ExpiresAt          time.Time `json:"expires_at"`
+	RenewedAt          time.Time `json:"renewed_at"`
 }
 
+type TraceContext struct {
+	Parent string `json:"traceparent"`
+	State  string `json:"tracestate,omitempty"`
+}
 type Assignment struct {
-	Task    Task    `json:"task"`
-	Attempt Attempt `json:"attempt"`
-	Lease   Lease   `json:"lease"`
+	Links   []TraceContext `json:"links,omitempty"`
+	Task    Task           `json:"task"`
+	Attempt Attempt        `json:"attempt"`
+	Lease   Lease          `json:"lease"`
 }
 
 type Action string

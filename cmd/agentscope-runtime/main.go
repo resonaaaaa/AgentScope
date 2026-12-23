@@ -6,13 +6,16 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	"github.com/resonaaaaa/AgentScope/runtime/application"
 	"github.com/resonaaaaa/AgentScope/runtime/infrastructure/mysql"
 	httpapi "github.com/resonaaaaa/AgentScope/runtime/transport/http"
@@ -65,13 +68,26 @@ func run(ctx context.Context, addr string, migrate bool) error {
 		return errors.New("runtime database unavailable")
 	}
 	defer db.Close()
+	defer telemetry.Configure(ctx, "agentscope-runtime")()
+	if registration, err := db.ObserveBacklog(); err == nil {
+		defer registration.Unregister()
+	}
 	scheduler := application.NewScheduler(db)
 	scans, cancelScans := context.WithCancel(ctx)
-	stopped := make(chan struct{})
-	go func() { defer close(stopped); scheduler.Run(scans) }()
-	defer func() { cancelScans(); <-stopped }()
-	handler := httpapi.WithWorkers(httpapi.New(application.New(db), tokens), scheduler, workers)
-	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	hub := new(application.Hub)
+	dispatcher := application.Dispatcher{Store: db, Publisher: hub}
+	var bg sync.WaitGroup
+	bg.Go(func() { scheduler.Run(scans) })
+	bg.Go(func() { dispatcher.Run(scans) })
+	defer func() { cancelScans(); bg.Wait() }()
+	handler := httpapi.WithWorkers(httpapi.NewWithHub(application.New(db), tokens, hub), scheduler, workers)
+	handler = httpapi.WithHealth(handler, func(check context.Context) error {
+		if scans.Err() != nil {
+			return scans.Err()
+		}
+		return db.Ping(check)
+	})
+	srv := &http.Server{Addr: addr, Handler: handler, BaseContext: func(net.Listener) context.Context { return scans }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
 	done := make(chan error, 1)
 	go func() { done <- srv.ListenAndServe() }()
 	select {

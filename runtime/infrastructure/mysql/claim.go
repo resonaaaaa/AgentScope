@@ -46,7 +46,7 @@ func (s *Store) Claim(ctx context.Context, worker, key string) (*d.Assignment, e
 				return err
 			}
 			result = &a
-			return nil
+			return t.traceLinks(ctx, result)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return storage(err)
@@ -110,10 +110,27 @@ func (s *Store) Claim(ctx context.Context, worker, key string) (*d.Assignment, e
 			return err
 		}
 		result = &d.Assignment{Task: v, Attempt: a, Lease: l}
-		return nil
+		return t.traceLinks(ctx, result)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return result, nil
+}
+
+func (t tx) traceLinks(ctx context.Context, a *d.Assignment) error {
+	rows, err := t.QueryContext(ctx, `SELECT traceparent,IFNULL(tracestate,'') FROM tasks WHERE id=? AND LENGTH(traceparent)>0
+ UNION ALL SELECT traceparent,IFNULL(tracestate,'') FROM task_attempts WHERE task_id=? AND attempt_number=? AND LENGTH(traceparent)>0`, a.Task.ID, a.Task.ID, a.Attempt.Number-1)
+	if err != nil {
+		return storage(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var link d.TraceContext
+		if err = rows.Scan(&link.Parent, &link.State); err != nil {
+			return storage(err)
+		}
+		a.Links = append(a.Links, link)
+	}
+	return storage(rows.Err())
 }

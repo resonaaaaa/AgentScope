@@ -13,6 +13,7 @@ type Cursor struct {
 }
 
 type Reader interface {
+	Result(context.Context, string, string) (d.TaskResult, error)
 	CheckOwner(context.Context, string, string) error
 	Get(context.Context, string, string) (d.Task, error)
 	List(context.Context, string, d.TaskStatus, *Cursor, int) ([]d.Task, error)
@@ -31,6 +32,9 @@ type Tx interface {
 }
 
 type Store interface {
+	Checkpoints(context.Context, string, string, uint64, int) ([]d.CheckpointMetadata, error)
+	SelectCheckpoint(context.Context, string, string, string) error
+	ClearCheckpoints(context.Context, string, string) error
 	Reader
 	WithinTx(context.Context, func(Tx) error) error
 }
