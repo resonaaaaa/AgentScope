@@ -7,12 +7,19 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
 )
 
 type SDKStore struct{ db *sql.DB }
 
-func (r *Recorder) SDK() *SDKStore { return &SDKStore{r.db} }
+func New(ctx context.Context, db *sql.DB) (*SDKStore, error) {
+	if db == nil {
+		return nil, agentscope.ErrInvalidConfig
+	}
+	if err := checkSchema(ctx, db, false); err != nil {
+		return nil, err
+	}
+	return &SDKStore{db}, nil
+}
 
 // Serialize writers on the run row. An identical retry confirms an earlier
 // commit even if the first connection lost the server's acknowledgement.
@@ -30,7 +37,11 @@ func (s *SDKStore) Append(ctx context.Context, e agentscope.ExecutionEvent) erro
 	}
 	defer tx.Rollback()
 	if e.Kind == agentscope.EventRunStarted {
-		if _, err = tx.ExecContext(ctx, "INSERT INTO sdk_runs(run_id,options,last_sequence) VALUES(?,?,0) ON DUPLICATE KEY UPDATE run_id=run_id", e.RunID, e.Payload); err != nil {
+		var opts agentscope.RunOptions
+		if err = json.Unmarshal(e.Payload, &opts); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO sdk_runs(run_id,options,last_sequence,agent_type,agent_version,started_ns) VALUES(?,?,0,?,?,?) ON DUPLICATE KEY UPDATE run_id=run_id", e.RunID, e.Payload, opts.AgentType, opts.AgentVersion, e.At.UnixNano()); err != nil {
 			return errors.Join(agentscope.ErrCommitUnknown, err)
 		}
 	}
@@ -45,7 +56,7 @@ func (s *SDKStore) Append(ctx context.Context, e agentscope.ExecutionEvent) erro
 			return errors.Join(agentscope.ErrCommitUnknown, err)
 		}
 		var old agentscope.ExecutionEvent
-		if json.Unmarshal(previous, &old) == nil && recording.SameSDKEvent(old, e) {
+		if json.Unmarshal(previous, &old) == nil && agentscope.SameEvent(old, e) {
 			return nil
 		}
 		return agentscope.ErrRecordingIntegrity
@@ -56,11 +67,24 @@ func (s *SDKStore) Append(ctx context.Context, e agentscope.ExecutionEvent) erro
 	if _, err = tx.ExecContext(ctx, "INSERT INTO sdk_events(run_id,seq,event_id,event_data) VALUES(?,?,?,?)", e.RunID, e.Sequence, e.EventID, data); err != nil {
 		return err
 	}
-	var outcome []byte
-	if e.Kind == agentscope.EventRunFinished {
-		outcome = e.Payload
+	switch e.Kind {
+	case agentscope.EventRunFinished:
+		var o agentscope.RunOutcome
+		if err = json.Unmarshal(e.Payload, &o); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE sdk_runs SET last_sequence=?,outcome=?,status=?,finished_ns=?,complete=(pending=0) WHERE run_id=?", e.Sequence, e.Payload, o.Status, e.At.UnixNano(), e.RunID)
+	default:
+		delta := 0
+		switch e.Kind {
+		case agentscope.EventModelCallStarted, agentscope.EventToolCallStarted:
+			delta = 1
+		case agentscope.EventModelCallFinished, agentscope.EventToolCallFinished:
+			delta = -1
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE sdk_runs SET last_sequence=?,pending=pending+? WHERE run_id=?", e.Sequence, delta, e.RunID)
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE sdk_runs SET last_sequence=?,outcome=? WHERE run_id=?", e.Sequence, outcome, e.RunID); err != nil {
+	if err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -99,7 +123,7 @@ func (s *SDKStore) Snapshot(ctx context.Context, id string) ([]agentscope.Execut
 		return nil, err
 	}
 	if len(events) == 0 {
-		return nil, recording.ErrRunNotFound
+		return nil, agentscope.ErrRunNotFound
 	}
 	if last != uint64(len(events)) {
 		return nil, agentscope.ErrReplayIntegrity

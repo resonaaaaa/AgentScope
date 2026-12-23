@@ -15,11 +15,11 @@ import (
 	"github.com/resonaaaaa/AgentScope/internal/demotools"
 )
 
-func mustDemoRegistry(t *testing.T) *agentscope.LegacyToolRegistry {
+func mustDemoRegistry(t *testing.T) *agentscope.ToolRegistry {
 	t.Helper()
-	registry := &agentscope.LegacyToolRegistry{}
+	registry := &agentscope.ToolRegistry{}
 	for _, tool := range demotools.ProductTools() {
-		if err := registry.Register(tool); err != nil {
+		if err := registry.Register(tool.Definition, tool.Executor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,11 +61,11 @@ func TestDemoToolsQueryProducts(t *testing.T) {
 			if err != nil {
 				t.Fatalf("marshal arguments: %v", err)
 			}
-			result, err := registry.Execute(context.Background(), tt.tool, arguments)
+			result, err := registry.Execute(context.Background(), agentscope.ToolCallRequest{Name: tt.tool, Arguments: arguments})
 			if err != nil {
 				t.Fatalf("Execute(%q): %v", tt.tool, err)
 			}
-			assertJSONEqual(t, result, tt.want)
+			assertJSONEqual(t, result.Output, tt.want)
 		})
 	}
 }
@@ -75,7 +75,7 @@ func TestDemoToolDefinitions(t *testing.T) {
 	if len(definitions) != 2 {
 		t.Fatalf("definition count = %d; want 2", len(definitions))
 	}
-	if definitions[0].Name != "get_inventory" || definitions[1].Name != "get_product_info" {
+	if definitions[1].Name != "get_inventory" || definitions[0].Name != "get_product_info" {
 		t.Errorf("definition order = %q, %q", definitions[0].Name, definitions[1].Name)
 	}
 	for _, definition := range definitions {
@@ -118,19 +118,19 @@ func TestDemoToolsRejectInvalidArguments(t *testing.T) {
 		{"whitespace ID", `{"product_id":"   "}`, "invalid product_id"},
 		{"leading space in ID", `{"product_id":" P1001"}`, "invalid product_id"},
 		{"trailing space in ID", `{"product_id":"P1001 "}`, "invalid product_id"},
-		{"malformed JSON", `{"product_id":`, "invalid arguments JSON"},
+		{"malformed JSON", `{"product_id":`, agentscope.ErrInvalidToolCall.Error()},
 		{"unknown field", `{"product_id":"P1001","extra":true}`, "unknown field"},
 		{"wrong ID type", `{"product_id":1001}`, "cannot unmarshal"},
-		{"JSON array", `["P1001"]`, "cannot unmarshal"},
-		{"JSON null", `null`, "invalid product_id"},
-		{"trailing JSON", `{"product_id":"P1001"}{}`, "invalid arguments JSON"},
+		{"JSON array", `["P1001"]`, agentscope.ErrInvalidToolCall.Error()},
+		{"JSON null", `null`, agentscope.ErrInvalidToolCall.Error()},
+		{"trailing JSON", `{"product_id":"P1001"}{}`, agentscope.ErrInvalidToolCall.Error()},
 	}
 	for _, tool := range []string{"get_product_info", "get_inventory"} {
 		for _, tt := range tests {
 			t.Run(tool+"/"+tt.name, func(t *testing.T) {
-				result, err := registry.Execute(context.Background(), tool, json.RawMessage(tt.arguments))
-				if err == nil || result != nil {
-					t.Fatalf("Execute(%q, %s) = %s, %v; want error", tool, tt.arguments, result, err)
+				result, err := registry.Execute(context.Background(), agentscope.ToolCallRequest{Name: tool, Arguments: json.RawMessage(tt.arguments)})
+				if err == nil || result.Output != nil {
+					t.Fatalf("Execute(%q, %s) = %v, %v; want error", tool, tt.arguments, result, err)
 				}
 				if !strings.Contains(err.Error(), tt.wantError) {
 					t.Errorf("error = %v; want %q", err, tt.wantError)
@@ -144,7 +144,7 @@ func TestDemoToolsRejectInvalidToolName(t *testing.T) {
 	registry := mustDemoRegistry(t)
 	for _, name := range []string{"", " ", " get_product_info", "get_product_info ", "unknown"} {
 		t.Run(name, func(t *testing.T) {
-			_, err := registry.Execute(context.Background(), name, json.RawMessage(`{"product_id":"P1001"}`))
+			_, err := registry.Execute(context.Background(), agentscope.ToolCallRequest{Name: name, Arguments: json.RawMessage(`{"product_id":"P1001"}`)})
 			if !errors.Is(err, agentscope.ErrToolNotFound) {
 				t.Fatalf("Execute(%q) error = %v; want ErrToolNotFound", name, err)
 			}
@@ -158,7 +158,7 @@ func TestDemoToolsRespectContextCancellation(t *testing.T) {
 	cancel()
 	for _, tool := range []string{"get_product_info", "get_inventory"} {
 		t.Run(tool, func(t *testing.T) {
-			_, err := registry.Execute(ctx, tool, json.RawMessage(`{"product_id":"P1001"}`))
+			_, err := registry.Execute(ctx, agentscope.ToolCallRequest{Name: tool, Arguments: json.RawMessage(`{"product_id":"P1001"}`)})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("Execute error = %v; want context.Canceled", err)
 			}

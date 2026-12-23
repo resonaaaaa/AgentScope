@@ -10,6 +10,7 @@ import (
 	driver "github.com/go-sql-driver/mysql"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	backend "github.com/resonaaaaa/AgentScope/internal/storage/mysql"
+	"github.com/resonaaaaa/AgentScope/storage/query"
 )
 
 var ErrClosed = errors.New("mysql event store is closed")
@@ -27,11 +28,14 @@ var _ as.SnapshotReader = (*Store)(nil)
 
 // New borrows a pool. The caller must keep it open until all operations finish.
 func New(db *sql.DB) (*Store, error) {
-	r, err := backend.NewRecorder(db)
+	return newStore(context.Background(), db)
+}
+func newStore(ctx context.Context, db *sql.DB) (*Store, error) {
+	r, err := backend.New(ctx, db)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{sdk: r.SDK()}, nil
+	return &Store{sdk: r}, nil
 }
 
 // Open creates and verifies a pool owned by the returned Store.
@@ -49,7 +53,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	s, err := New(db)
+	s, err := newStore(ctx, db)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -90,3 +94,12 @@ func (s *Store) Close() error {
 
 // MigrateUp applies pending migrations on a separate connection.
 func MigrateUp(ctx context.Context, dsn string) error { return backend.MigrateUp(ctx, dsn) }
+
+func (s *Store) ListRuns(ctx context.Context, f query.Filter) (query.Page, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.sdk == nil {
+		return query.Page{}, ErrClosed
+	}
+	return s.sdk.ListRuns(ctx, f)
+}

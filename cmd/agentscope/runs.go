@@ -4,117 +4,67 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"github.com/resonaaaaa/AgentScope/internal/protection"
-	"io"
-	"slices"
-	"time"
-
-	"github.com/resonaaaaa/AgentScope/recording"
-	"github.com/resonaaaaa/AgentScope/runquery"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	"github.com/resonaaaaa/AgentScope/storage/query"
+	"io"
+	"time"
 )
 
 func runList(ctx context.Context, args []string, out io.Writer) error {
 	fs := flagSet("runs")
-	agentType := fs.String("agent-type", "", "agent type filter")
-	status := fs.String("status", "", "run status filter")
-	recordingStatus := fs.String("recording-status", "", "recording status filter")
-	from := fs.String("from", "", "inclusive RFC3339 lower bound")
-	to := fs.String("to", "", "exclusive RFC3339 upper bound")
-	limit := fs.Int("limit", runquery.DefaultLimit, "page size")
-	cursorToken := fs.String("cursor", "", "next page token")
-	asJSON := fs.Bool("json", false, "output JSON")
-	positional, err := parseFlags(fs, args)
-	if err != nil {
-		return err
+	var f query.Filter
+	fs.StringVar(&f.AgentType, "agent-type", "", "agent type")
+	fs.StringVar(&f.Status, "status", "", "run status")
+	fs.IntVar(&f.Limit, "limit", 50, "page limit")
+	cursor := fs.String("cursor", "", "next page token")
+	from := fs.String("from", "", "inclusive RFC3339")
+	to := fs.String("to", "", "exclusive RFC3339")
+	compact := fs.Bool("json", false, "compact JSON")
+	p, err := parseFlags(fs, args)
+	if err != nil || len(p) != 0 {
+		return badArgs(usage)
 	}
-	if len(positional) != 0 {
-		return badArgs("runs accepts only options")
-	}
-	filter := runquery.RunFilter{
-		AgentType: *agentType, Status: recording.RunStatus(*status), RecordingStatus: recording.RecordingStatus(*recordingStatus), Limit: *limit,
-	}
-	for _, bound := range []struct {
-		value string
-		dst   **time.Time
-	}{{*from, &filter.StartedAtFrom}, {*to, &filter.StartedAtTo}} {
-		if bound.value == "" {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339Nano, bound.value)
+	if *from != "" {
+		f.From, err = time.Parse(time.RFC3339Nano, *from)
 		if err != nil {
-			return badArgs("time bounds must be RFC3339 timestamp values")
+			return badArgs("invalid start")
 		}
-		*bound.dst = &at
 	}
-	if *cursorToken != "" {
-		data, err := base64.RawURLEncoding.DecodeString(*cursorToken)
+	if *to != "" {
+		f.Until, err = time.Parse(time.RFC3339Nano, *to)
 		if err != nil {
-			return badArgs("invalid run cursor")
-		}
-		filter.Cursor = new(runquery.RunCursor)
-		if err := json.Unmarshal(data, filter.Cursor); err != nil {
-			return badArgs("invalid run cursor")
+			return badArgs("invalid end")
 		}
 	}
-	if err := filter.Validate(); err != nil {
-		return usageError{err}
+	if *cursor != "" {
+		data, err := base64.RawURLEncoding.DecodeString(*cursor)
+		if err != nil || json.Unmarshal(data, &f.Before) != nil || f.Before == nil {
+			return badArgs("invalid cursor")
+		}
 	}
-	store, closeDB, err := connect(ctx)
+	if f.Limit <= 0 || f.Validate() != nil {
+		return badArgs("invalid filter")
+	}
+	db, closeDB, err := connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer closeDB()
-	page, err := store.ListRuns(ctx, filter)
+	page, err := db.ListRuns(ctx, f)
 	if err != nil {
 		return err
 	}
-	return printRunPage(out, page, *asJSON, credentials())
-}
-
-func printRunPage(out io.Writer, page runquery.RunPage, asJSON bool, secrets []string) error {
+	creds := credentials()
 	next := ""
-	if data := page.NextCursor; data != nil {
-		if protection.ProtectText(data.ID, secrets...) != data.ID {
-			return snapshotfile.ErrCredentials
-		}
-		encoded, err := json.Marshal(data)
-		if err != nil {
-			return err
-		}
-		next = base64.RawURLEncoding.EncodeToString(encoded)
+	if page.Next != nil && snapshotfile.DisplayText(page.Next.RunID, creds...) == page.Next.RunID {
+		raw, _ := json.Marshal(page.Next)
+		next = base64.RawURLEncoding.EncodeToString(raw)
 	}
-	page.Runs = slices.Clone(page.Runs)
 	for i := range page.Runs {
-		run := &page.Runs[i]
-		run.ID = protection.ProtectText(run.ID, secrets...)
-		run.AgentType = protection.ProtectText(run.AgentType, secrets...)
-		run.AgentVersion = protection.ProtectText(run.AgentVersion, secrets...)
+		v := &page.Runs[i]
+		v.RunID = snapshotfile.DisplayText(v.RunID, creds...)
+		v.AgentType = snapshotfile.DisplayText(v.AgentType, creds...)
+		v.AgentVersion = snapshotfile.DisplayText(v.AgentVersion, creds...)
 	}
-	if asJSON {
-		return json.NewEncoder(out).Encode(struct {
-			Runs       []recording.RunSummary `json:"runs"`
-			NextCursor string                 `json:"next_cursor,omitempty"`
-		}{page.Runs, next})
-	}
-	for _, run := range page.Runs {
-		finish := "-"
-		if run.FinishedAt != nil {
-			finish = run.FinishedAt.Format(time.RFC3339Nano)
-		}
-		if _, err := fmt.Fprintf(out, "%q %q %q %s/%s start=%s finish=%s\n",
-			run.ID, run.AgentType, run.AgentVersion, run.Status, run.RecordingStatus, run.StartedAt.Format(time.RFC3339Nano), finish); err != nil {
-			return err
-		}
-	}
-	if next != "" {
-		_, err := fmt.Fprintln(out, "Next cursor:", next)
-		return err
-	}
-	if len(page.Runs) == 0 {
-		_, err := fmt.Fprintln(out, "No runs found")
-		return err
-	}
-	return nil
+	return display(out, map[string]any{"runs": page.Runs, "next_cursor": next}, *compact)
 }

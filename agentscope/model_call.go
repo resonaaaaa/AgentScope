@@ -87,7 +87,12 @@ func (op *operation) finishModel(resp ModelResponse, err error, stage FailureSta
 	}
 	// A local cancellation or early Close takes precedence over the recorded end.
 	interrupted := op.ctx.Err() != nil || errors.Is(err, ErrModelStreamClosed)
-	if op.history != nil && !interrupted && !sameResult(end, *op.history.end) {
+	if op.history != nil && op.run.options.StrictReplay && !sameResult(end, *op.history.end) {
+		r := op.run
+		r.mu.Lock()
+		err = errors.Join(err, r.noteMismatch(op.history.endSeq, "call.result"))
+		r.mu.Unlock()
+	} else if op.history != nil && !interrupted && !sameResult(end, *op.history.end) {
 		err = ErrReplayMismatch
 	}
 	if err == nil {

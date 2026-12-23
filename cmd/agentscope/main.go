@@ -21,7 +21,7 @@ func main() {
 	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
-const usage = "usage: agentscope runs | inspect (run ID | snapshot PATH) | export run ID --format (replay | diagnostic)\n" +
+const usage = "usage: agentscope runs | inspect (run ID | snapshot PATH) | export (run ID | snapshot PATH) --format (replay | diagnostic) [--out PATH]\n" +
 	"       agentscope diff (run ID | snapshot PATH) (run ID | snapshot PATH) [--json] [--show-unchanged]\n" +
 	"       agentscope eval (run ID | snapshot PATH) --rules PATH [--json]\n" +
 	"       agentscope test --suite PATH [--json]"
@@ -63,7 +63,8 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	fmt.Fprintln(stderr, "agentscope:", protection.DisplayText(err.Error(), credentials()...))
+	message := protection.DisplayText(err.Error(), credentials()...)
+	fmt.Fprintln(stderr, "agentscope:", message)
 	var usage usageError
 	if errors.As(err, &usage) {
 		return 2

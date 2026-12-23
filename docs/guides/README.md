@@ -1,25 +1,22 @@
 # 本地运行和分析
 
-命令从仓库根目录执行。Go 1.27 工作区包含根模块、Eino 集成和完整研究示例。商品示例的真实模型配置见[根说明](../../README.md)，独立研究示例默认使用本地 Mock。
+先在仓库根目录执行 `go build -o agentscope-cli ./cmd/agentscope`。文件分析可离线运行。查询数据库时配置 AGENTSCOPE_MYSQL_DSN。
 
 ```sh
-go run ./examples/eino -mode live
-go run ./examples/eino -mode record -file research.json
-go run ./cmd/agentscope inspect sdk-snapshot research.json --json
-go run ./cmd/agentscope diff sdk-snapshot research.json sdk-snapshot research.json --json
-go run ./cmd/agentscope eval sdk-snapshot testdata/snapshots/v2-sync.json --rules testdata/evaluate/sdk-budget.json
-go run ./cmd/agentscope test --trace-suite testdata/regression/trace-suite.json --json
+./agentscope-cli runs --agent-type demo-agent --status succeeded --limit 10 --json
+./agentscope-cli inspect run RUN_ID --json
+./agentscope-cli export run RUN_ID --format replay --out run.json
+./agentscope-cli export snapshot run.json --format diagnostic --out report.json
+./agentscope-cli inspect snapshot report.json
+./agentscope-cli diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json
+./agentscope-cli eval snapshot testdata/snapshots/sync.json --rules testdata/evaluate/sdk-budget.json
+./agentscope-cli test --suite testdata/regression/suite.json --json
 ```
 
-录制需要新文件。离线重放使用录制输出中的 RunID，详见 [Eino 说明](../../integrations/eino/docs/record-replay.md)。要查看进程退出码，请先编译 CLI，再执行相同参数。最后一条混合套件预期依次得到 passed、failed、insufficient_evidence，CLI 返回 1。
+来源统一写成 run ID 或 snapshot PATH。续页时将 next_cursor 传给 --cursor 并保留原来的筛选条件。诊断文件仅能检查。原始文件可能包含业务机密，凭据扫描不能代替访问控制。
 
-| 来源 | 文件 | 数据库 |
-|---|---|---|
-| v1 | snapshot | run |
-| SDK v2 | sdk-snapshot | sdk-run |
+规则文件支持 [版本化规则](../../testdata/evaluate/eval-rules-pass.json) 和 [预算简写](../../testdata/evaluate/sdk-budget.json)。运行规则为 run.status、run.error_kind、run.error_code。输出规则为 output.contains、output.regex、output.json，读取 Agent 交付的结果。工具规则为 tool.required、tool.forbidden、tool.count、tool.arguments，按实际开始事件计数。JSON 路径采用 JSON Pointer。
 
-两版可能有同一个 RunID，不自动跨表或跨格式重试。纯文件分析无需数据库。v1 诊断文件只支持受保护检查。列表和导出沿用 v1。SDK Inspect 保留帧序号、失败前缀、来源位置和缺口，不打印原始参数。Diff 接受两份同版来源，SDK 输出使用开始序号定位，候选和歧义不能作为回放键。
+预算规则为 budget.model_calls、budget.tools、budget.total_tokens，分别对应 max_models、max_tools、max_tokens。上限 100 时，已确认 101 后中断仍属违规。确认 90 后只观察到帧内 20 时证据不足。确认值不重复累计尾帧。
 
-SDK 的 --rules 接受非负整数上限 max_models、max_tools、max_tokens，至少提供一项。模型和工具按实际开始次数计数。只有完整响应的 Usage 进入确认总量，失败流中的用量单列。下界已超限时判失败，未超限但所需证据缺失时判证据不足。v1 的规则文件和 --suite 保持原协议。
-
---trace-suite 使用独立的 [trace-budget/1 样例](../../testdata/regression/trace-suite.json)。每项包含 kind、reference 和 budget，文件相对套件目录解析。结果按声明顺序返回。通过为 0，失败或证据不足为 1，参数或配置错误为 2，读取或运行错误为 3。
+[套件](../../testdata/regression/suite.json)中的相对路径以套件文件所在目录为准。退出码 0 表示成功，1 表示断言失败或证据不足，2 表示参数或配置错误，3 表示读取或运行错误。Diff 发现差异仍返回 0，请读取 Changes。

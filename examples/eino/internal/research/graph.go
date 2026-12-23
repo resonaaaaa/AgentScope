@@ -3,6 +3,7 @@ package research
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +32,8 @@ type conversation struct {
 }
 
 type Agent struct {
-	graph compose.Runnable[*conversation, *conversation]
+	modelName string
+	graph     compose.Runnable[*conversation, *conversation]
 }
 
 // New builds one graph reusable across runs. A nil provider is valid for offline replay.
@@ -123,7 +125,7 @@ func New(ctx context.Context, provider model.BaseChatModel, name string, node *i
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{graph}, nil
+	return &Agent{graph: graph, modelName: name}, nil
 }
 
 var ErrIncompleteReplay = errors.New("unconsumed replay calls")
@@ -135,7 +137,8 @@ func (a *Agent) Run(ctx context.Context, cfg as.ScopeConfig, source, question st
 		return result, err
 	}
 	defer func() { err = errors.Join(err, scope.Close()) }()
-	run, err := scope.StartRun(ctx, as.RunOptions{ReplaySourceRunID: source})
+	config, _ := json.Marshal(map[string]string{"model": a.modelName, "prompt": prompt})
+	run, err := scope.StartRun(ctx, as.RunOptions{ReplaySourceRunID: source, AgentType: "research", AgentVersion: "1", Input: as.TextEvidence(question), Config: config})
 	if err != nil {
 		return result, err
 	}
@@ -157,12 +160,14 @@ func (a *Agent) Run(ctx context.Context, cfg as.ScopeConfig, source, question st
 		err = ctx.Err()
 	}
 	outcome := as.RunOutcome{Status: as.RunStatusSucceeded}
-	if err != nil {
+	if err == nil {
+		outcome.Output = as.TextEvidence(result.Answer)
+	} else {
 		outcome.Status = as.RunStatusFailed
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			outcome.Status = as.RunStatusCancelled
 		}
-		outcome.Error = &as.RunError{Code: "graph", Message: "research graph did not complete"}
+		outcome.Error = &as.RunError{Kind: "agent", Code: "graph", Message: "research graph did not complete"}
 	}
 	// Eino may return on cancellation before the last stream has released its operation.
 	deadline := time.Now().Add(5 * time.Second)

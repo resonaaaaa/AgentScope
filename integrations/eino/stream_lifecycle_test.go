@@ -11,7 +11,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 func finishAfterClose(t *testing.T, scope *as.Scope, run *as.Run) {
@@ -119,7 +119,7 @@ func TestStreamFailureReplay(t *testing.T) {
 		{"apply", as.ErrModelProtocol, 1}, {"complete", as.ErrModelProtocol, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := new(recording.InMemoryRecorder).SDK()
+			store := memory.New()
 			var recorder as.Recorder = store
 			if tc.name == "record" {
 				recorder = rejectChunk{store}

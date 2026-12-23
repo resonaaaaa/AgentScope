@@ -85,19 +85,19 @@ func assertJSONRoundTrip(t *testing.T, original, decoded any, wantJSON string) {
 // stubModel is a Model implementation that always returns the same response.
 type stubModel struct{ response ModelResponse }
 
-func (m stubModel) Generate(context.Context, ModelRequest) (ModelResponse, error) {
+func (m stubModel) Call(context.Context, ModelRequest) (ModelResponse, error) {
 	return m.response, nil
 }
 
 // TestModelInterfaceImplementation	verifies that a Model implementation satisfies the contract of returning an assistant message.
 func TestModelInterfaceImplementation(t *testing.T) {
-	var model Model = stubModel{response: ModelResponse{Message: Message{Role: RoleAssistant, Content: "done"}}}
-	response, err := model.Generate(context.Background(), ModelRequest{Model: "test"})
+	var model ModelExecutor = stubModel{response: ModelResponse{Message: Message{Role: RoleAssistant, Content: "done"}}}
+	response, err := model.Call(context.Background(), ModelRequest{Model: "test"})
 	if err != nil || response.Message.Content != "done" {
-		t.Fatalf("Generate() = %+v, %v; want assistant response", response, err)
+		t.Fatalf("Call() = %+v, %v; want assistant response", response, err)
 	}
 	if response.Message.Role != RoleAssistant {
-		t.Errorf("Generate() role = %s; want %s", response.Message.Role, RoleAssistant)
+		t.Errorf("Call() role = %s; want %s", response.Message.Role, RoleAssistant)
 	}
 }
 

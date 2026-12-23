@@ -21,6 +21,7 @@ type Run struct {
 	observation RunObservation
 	mode        Mode
 	history     *replaySession
+	first       *Divergence
 	used        map[identity]bool
 	models      map[string]*modelRecord
 	id          string
@@ -57,11 +58,16 @@ func (r *Run) Finish(ctx context.Context, outcome RunOutcome) error {
 		r.mu.Unlock()
 		return validationError("Finish", r.id, ErrRunHasActiveOperations, nil)
 	}
+	if r.options.StrictReplay {
+		err = r.checkFinish(outcome)
+	}
 	r.state = runFinishing
 	r.mu.Unlock()
 
 	cleanup, cancel := cleanupContext(ctx)
-	err = r.events.commit(cleanup, ExecutionEvent{Kind: EventRunFinished, Payload: payload}, FailureStageRunFinish)
+	if err == nil {
+		err = r.events.commit(cleanup, ExecutionEvent{Kind: EventRunFinished, Payload: payload}, FailureStageRunFinish)
+	}
 	cancel()
 	r.mu.Lock()
 	r.state = runFinished

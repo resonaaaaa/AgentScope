@@ -7,8 +7,8 @@ go run ./examples/custom-agent -lifecycle
 go run ./examples/custom-agent -record baseline.json
 go run ./examples/custom-agent -registry -reverse -record candidate.json
 go run ./examples/custom-agent -replay baseline.json -reverse
-go run ./cmd/agentscope inspect sdk-snapshot baseline.json --json
-go run ./cmd/agentscope diff sdk-snapshot baseline.json sdk-snapshot candidate.json --json
+go run ./cmd/agentscope inspect snapshot baseline.json --json
+go run ./cmd/agentscope diff snapshot baseline.json snapshot candidate.json --json
 ```
 
 首次运行只记录 Run 的起止，得到 2 个事件。第二次接入 [main.go](main.go) 中的 StreamingModel、ModelExecutor 和自定义 ToolExecutor。第一轮按索引交错输出两个平方计算的参数。等流正常结束并取得 Result 后，并发执行两个声明。第二轮按声明顺序接收结果，返回 `1,4`。共 13 个事件，实际执行两次模型、两次工具。

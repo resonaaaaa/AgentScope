@@ -2,8 +2,7 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
+
 	"errors"
 	"flag"
 	"io"
@@ -13,8 +12,7 @@ import (
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/joho/godotenv"
-	mysqlstorage "github.com/resonaaaaa/AgentScope/internal/storage/mysql"
-	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	mysqlstorage "github.com/resonaaaaa/AgentScope/storage/mysql"
 )
 
 const dsnKey = "AGENTSCOPE_MYSQL_DSN"
@@ -39,7 +37,7 @@ func credentials() []string {
 	return values
 }
 
-func connect(ctx context.Context) (*mysqlstorage.Recorder, func(), error) {
+func connect(ctx context.Context) (*mysqlstorage.Store, func(), error) {
 	dsn, ok := os.LookupEnv(dsnKey)
 	if !ok {
 		values, err := godotenv.Read(".env")
@@ -64,23 +62,12 @@ func connect(ctx context.Context) (*mysqlstorage.Recorder, func(), error) {
 	if config.WriteTimeout == 0 {
 		config.WriteTimeout = 10 * time.Second
 	}
-	connector, err := mysqldriver.NewConnector(config)
+	store, err := mysqlstorage.Open(ctx, config.FormatDSN())
 	if err != nil {
-		return nil, nil, badArgs("cannot configure MySQL")
-	}
-	db := sql.OpenDB(connector)
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
 		return nil, nil, err
 	}
-	store, err := mysqlstorage.NewRecorder(db)
-	if err != nil {
-		_ = db.Close()
-		return nil, nil, err
-	}
-	return store, func() { _ = db.Close() }, nil
+	return store, func() { store.Close() }, nil
 }
-
 func flagSet(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -118,51 +105,4 @@ func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 		return nil, badArgs("invalid " + fs.Name() + " option value")
 	}
 	return positional, nil
-}
-
-type diagnosticFlags struct {
-	max              int
-	policy, truncate string
-}
-
-func (d *diagnosticFlags) register(fs *flag.FlagSet) {
-	fs.IntVar(&d.max, "max-text-bytes", snapshotfile.DefaultMaxTextBytes, "byte limit per text value")
-	fs.StringVar(&d.policy, "policy", "", "JSON redaction policy")
-	fs.StringVar(&d.truncate, "truncate-policy", "", "JSON policy selecting additional text to truncate")
-}
-
-func (d diagnosticFlags) options() (snapshotfile.DiagnosticOptions, error) {
-	options := snapshotfile.DiagnosticOptions{MaxTextBytes: &d.max, Credentials: credentials()}
-	for _, entry := range []struct {
-		path string
-		dst  *snapshotfile.RedactionPolicy
-	}{
-		{d.policy, &options.Redaction},
-		{d.truncate, new(snapshotfile.RedactionPolicy)},
-	} {
-		if entry.path == "" {
-			continue
-		}
-		f, err := os.Open(entry.path)
-		if err != nil {
-			return options, err
-		}
-		decoder := json.NewDecoder(f)
-		decoder.DisallowUnknownFields()
-		err = decoder.Decode(entry.dst)
-		if err == nil && decoder.Decode(new(any)) != io.EOF {
-			err = errors.New("trailing policy data")
-		}
-		_ = f.Close()
-		if err != nil {
-			return options, badArgs("invalid diagnostic policy JSON")
-		}
-		if entry.dst != &options.Redaction {
-			options.Truncate = entry.dst.Rules
-		}
-	}
-	if err := snapshotfile.ValidateOptions(options); err != nil {
-		return options, usageError{err}
-	}
-	return options, nil
 }

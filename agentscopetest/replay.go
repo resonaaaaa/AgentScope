@@ -1,87 +1,59 @@
-// Package agentscopetest wires Agent execution into recording and replay regression tests.
 package agentscopetest
 
 import (
 	"context"
 	"errors"
-	"io"
-
-	"github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/evaluate"
+	as "github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/regression"
-	"github.com/resonaaaaa/AgentScope/replay"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
-type ExecuteAgent func(context.Context, string, agentscope.Model, *agentscope.LegacyToolRegistry) (agentscope.Message, error)
-
-// ReplayCase matches current Agent calls and optionally evaluates the original replay evidence.
-func ReplayCase(ctx context.Context, baseline io.Reader, input string, compareConfig replay.ConfigComparer, tools []agentscope.ToolDefinition, rules *evaluate.RuleSet, execute ExecuteAgent, credentials ...string) (regression.CaseResult, error) {
-	result := regression.CaseResult{ID: "replay", Evidence: "replay_snapshot"}
-	if compareConfig == nil || execute == nil {
-		err := errors.New("replay requires a config comparer and an Agent")
-		return helperError(result, "setup", err, "replay dependencies are incomplete")
+func ReplayCase(ctx context.Context, c Case, source regression.Resolution) (regression.CaseResult, error) {
+	result := regression.EvaluateCase(ctx, c.ID, source, c.Rules, c.Baseline, c.Credentials...)
+	if err := resultError(result); err != nil {
+		return result, err
 	}
-	loaded, err := (snapshotfile.Loader{}).Load(ctx, baseline)
+	if c.Execute == nil {
+		return helperError(result, "replay", as.ErrInvalidConfig, "agent required")
+	}
+	s, err := as.NewScope(as.ScopeConfig{Mode: as.ModeReplay, SnapshotReader: history{source}})
 	if err != nil {
-		return helperError(result, "load", err, "could not load the replay snapshot")
+		return result, err
 	}
-	if loaded.Format != snapshotfile.ReplaySnapshot {
-		return helperError(result, "load", snapshotfile.ErrInvalidFile, "use an original Replay Snapshot")
-	}
-	result.ID = snapshotfile.DisplayText(loaded.Snapshot.Run.ID, credentials...)
-	session, err := replay.NewSession(loaded.Snapshot.Run, loaded.Snapshot.Events)
-	if err != nil {
-		return replayError(result, err, credentials)
-	}
-	model, err := replay.NewReplayModel(session)
-	if err != nil {
-		return helperError(result, "setup", err, "could not configure replay model")
-	}
-	registry := &agentscope.LegacyToolRegistry{}
-	for _, definition := range tools {
-		executor, err := replay.NewReplayToolExecutor(definition.Name, session)
-		if err == nil {
-			err = registry.Register(agentscope.RegisteredTool{Definition: definition, Executor: executor})
-		}
-		if err != nil {
-			return helperError(result, "setup", err, "could not register replay tool")
+	defer s.Close()
+	c.Options.StrictReplay = true
+	c.Options.ReplaySourceRunID = source.Events[0].RunID
+	run, err := s.StartRun(ctx, c.Options)
+	if err == nil {
+		err = run.Finish(ctx, c.Execute(ctx, run))
+		if first := run.FirstDivergence(); first != nil {
+			err = first
 		}
 	}
-	_, err = replay.ReplayRun(ctx, session, input, compareConfig, func(ctx context.Context) (agentscope.Message, error) {
-		return execute(ctx, input, model, registry)
-	})
-	if ctx.Err() != nil {
-		return helperError(result, "replay", ctx.Err(), "replay context ended")
+	report := &regression.ReplayReport{Passed: err == nil, RunID: snapshotfile.DisplayText(c.Options.ReplaySourceRunID, c.Credentials...)}
+	result.Replay = report
+	if err == nil {
+		return result, nil
 	}
-	if err != nil {
-		return replayError(result, err, credentials)
+	var d *as.Divergence
+	switch {
+	case errors.As(err, &d):
+		report.Kind = "mismatch"
+		report.Sequence = d.Sequence
+		report.Field = d.Path
+	case errors.Is(err, as.ErrInsufficientEvidence):
+		report.Kind = "insufficient_evidence"
+		result.Status = regression.Insufficient
+		return result, nil
+	default:
+		return helperError(result, "replay", err, "replay failed")
 	}
-	result = regression.EvaluateCase(ctx, loaded.Snapshot.Run.ID, regression.Resolution{Snapshot: loaded.Snapshot, Format: loaded.Format}, rules, nil, credentials...)
-	result.Evidence = "replay_snapshot"
-	result.Replay = &regression.ReplayReport{Passed: true, RunID: result.ID}
-	return result, resultError(result)
+	result.Status = regression.Failed
+	return result, nil
 }
 
-func replayError(result regression.CaseResult, err error, credentials []string) (regression.CaseResult, error) {
-	var failure *replay.ReplayError
-	if !errors.As(err, &failure) {
-		return helperError(result, "replay", err, "replay could not complete")
-	}
-	display := func(s string) string { return snapshotfile.DisplayText(s, credentials...) }
-	report := &regression.ReplayReport{Kind: failure.Kind, RunID: display(failure.RunID), Sequence: failure.Sequence}
-	if m := failure.Mismatch; m != nil {
-		report.Field, report.Expected, report.Actual = display(m.Field), display(m.Expected), display(m.Actual)
-	}
-	result.Replay = report
-	switch failure.Kind {
-	case replay.ErrKindInputMismatch, replay.ErrKindConfigMismatch, replay.ErrKindRequestMismatch,
-		replay.ErrKindUnexpectedCall, replay.ErrKindUnconsumedEvents, replay.ErrKindResultMismatch:
-		result.Status = regression.Failed
-		return result, err
-	default:
-		result, err = helperError(result, "replay", err, "strict replay could not execute")
-		result.Error.Kind = string(failure.Kind)
-		return result, err
-	}
+type history struct{ regression.Resolution }
+
+func (h history) Snapshot(ctx context.Context, id string) ([]as.ExecutionEvent, error) {
+	return h.Events, ctx.Err()
 }

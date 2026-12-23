@@ -75,14 +75,14 @@ func Exchange(ctx context.Context, cfg as.ScopeConfig, source string) (id, answe
 		return "", "", err
 	}
 	defer func() { err = errors.Join(err, scope.Close()) }()
-	run, err := scope.StartRun(ctx, as.RunOptions{ReplaySourceRunID: source})
+	run, err := scope.StartRun(ctx, as.RunOptions{ReplaySourceRunID: source, AgentType: "sample", AgentVersion: "1", Input: as.TextEvidence(Question), Config: []byte("{}"), StrictReplay: cfg.Mode == as.ModeReplay})
 	if err != nil {
 		return "", "", err
 	}
 	defer func() {
-		outcome := as.RunOutcome{Status: as.RunStatusSucceeded}
+		outcome := as.RunOutcome{Status: as.RunStatusSucceeded, Output: as.TextEvidence(answer)}
 		if err != nil {
-			outcome = as.RunOutcome{Status: as.RunStatusFailed, Error: &as.RunError{Code: "example", Message: "exchange failed"}}
+			outcome = as.RunOutcome{Status: as.RunStatusFailed, Error: &as.RunError{Kind: "agent", Code: "example", Message: "exchange failed"}}
 		}
 		err = errors.Join(err, run.Finish(ctx, outcome))
 	}()

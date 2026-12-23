@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
 // Resolution contains raw recording data and its format, if loaded from a file.
 type Resolution struct {
-	Snapshot recording.Snapshot
-	Format   snapshotfile.Format
+	Events []agentscope.ExecutionEvent
+	Format snapshotfile.Format
 }
 
 type ResolveSnapshot func(context.Context, Source) (Resolution, error)

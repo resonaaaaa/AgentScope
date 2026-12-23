@@ -155,14 +155,14 @@ func validName(name string) bool {
 	return name != "" && strings.TrimSpace(name) == name
 }
 
-// Adapter implements agentscope.Model using the DeepSeek Chat Completions API.
+// Adapter implements agentscope.ModelExecutor using the DeepSeek Chat Completions API.
 type Adapter struct {
 	client *Client
 }
 
-var _ agentscope.Model = (*Adapter)(nil)
+var _ agentscope.ModelExecutor = (*Adapter)(nil)
 
-// NewAdapter wraps a DeepSeek client as an agentscope.Model.
+// NewAdapter wraps a DeepSeek client as an agentscope.ModelExecutor.
 func NewAdapter(client *Client) (*Adapter, error) {
 	if client == nil {
 		return nil, errors.New("DeepSeek client is nil")
@@ -170,8 +170,8 @@ func NewAdapter(client *Client) (*Adapter, error) {
 	return &Adapter{client: client}, nil
 }
 
-// Generate converts a model request, calls DeepSeek, and converts its response.
-func (a *Adapter) Generate(ctx context.Context, request agentscope.ModelRequest) (agentscope.ModelResponse, error) {
+// Call converts a model request, calls DeepSeek, and converts its response.
+func (a *Adapter) Call(ctx context.Context, request agentscope.ModelRequest) (agentscope.ModelResponse, error) {
 	if a == nil || a.client == nil {
 		return agentscope.ModelResponse{}, errors.New("DeepSeek adapter has no client")
 	}

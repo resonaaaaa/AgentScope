@@ -10,13 +10,8 @@ import (
 	newdiff "github.com/resonaaaaa/AgentScope/analysis/diff"
 	neweval "github.com/resonaaaaa/AgentScope/analysis/evaluate"
 	current "github.com/resonaaaaa/AgentScope/analysis/inspect"
-	"github.com/resonaaaaa/AgentScope/diff"
-	"github.com/resonaaaaa/AgentScope/evaluate"
-	"github.com/resonaaaaa/AgentScope/inspect"
 	eino "github.com/resonaaaaa/AgentScope/integrations/eino"
-	"github.com/resonaaaaa/AgentScope/recording"
 	"github.com/resonaaaaa/AgentScope/regression"
-	"github.com/resonaaaaa/AgentScope/runquery"
 	"github.com/resonaaaaa/AgentScope/storage/memory"
 	"github.com/resonaaaaa/AgentScope/storage/mysql"
 	"github.com/resonaaaaa/AgentScope/storage/query"
@@ -24,23 +19,13 @@ import (
 )
 
 var (
-	_ inspect.Trace                                                                 = current.Trace{}
-	_ diff.DiffReport                                                               = newdiff.DiffReport{}
-	_ evaluate.RuleSet                                                              = neweval.RuleSet{}
-	_ as.Recorder                                                                   = (*mysql.Store)(nil)
-	_ as.SnapshotReader                                                             = (*mysql.Store)(nil)
-	_ runquery.RunFilter                                                            = query.RunFilter{}
-	_ func(recording.Snapshot) (inspect.Trace, error)                               = inspect.Build
-	_ func(diff.Input, diff.Input, diff.Options) (diff.DiffReport, error)           = diff.Compare
-	_ func(inspect.Trace, evaluate.RuleSet, ...string) (evaluate.EvalResult, error) = evaluate.Evaluate
-	_ func(testing.TB, regression.CaseResult, error)                                = agentscopetest.RequirePass
-	_                                                                               = eino.NewChatModel
+	_ as.Recorder       = (*mysql.Store)(nil)
+	_ as.SnapshotReader = (*mysql.Store)(nil)
+	_ query.Reader      = (*mysql.Store)(nil)
+	_                   = eino.NewChatModel
 )
 
 func TestConsumer(t *testing.T) {
-	if newdiff.ErrInvalidTrace != diff.ErrInvalidTrace || neweval.ErrInvalidRules != evaluate.ErrInvalidRules {
-		t.Fatal("legacy error identity changed")
-	}
 	ctx := t.Context()
 	store := memory.New()
 	var id string
@@ -88,8 +73,17 @@ func TestConsumer(t *testing.T) {
 			if !current.Describe(tr).Complete {
 				t.Fatal("missing end")
 			}
+			report, err := newdiff.Compare(tr, tr)
+			if err != nil || report.ChangeCount() != 0 {
+				t.Fatal(err)
+			}
 			one := int64(1)
-			agentscopetest.RequireTracePass(t, regression.TraceResults{neweval.CheckBudget(tr, neweval.Budget{MaxModels: &one})})
+			rules, err := neweval.Compile([]neweval.Rule{{ID: "calls", Type: neweval.BudgetModelCalls, Max: &one}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := regression.EvaluateCase(ctx, "consumer", regression.Resolution{Events: events}, &rules, nil)
+			agentscopetest.RequirePass(t, result, nil)
 		}
 	}
 }

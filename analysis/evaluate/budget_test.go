@@ -8,7 +8,7 @@ import (
 )
 
 func TestInterruptedUsage(t *testing.T) {
-	tr := trace.Trace{Version: 2, End: &trace.Position{Sequence: 9}, Steps: []trace.Step{
+	tr := trace.Trace{Version: trace.Version, End: &trace.Position{Sequence: 9}, Steps: []trace.Step{
 		{Kind: "model", Start: trace.Position{Sequence: 2}, End: &trace.Position{Sequence: 4}, Frames: []trace.Frame{{Position: trace.Position{Sequence: 3}, Chunk: as.Chunk{Usage: &as.Usage{TotalTokens: 80}}}}, Response: &as.ModelResponse{Usage: &as.Usage{TotalTokens: 80}}},
 		{Kind: "model", Start: trace.Position{Sequence: 5}, Frames: []trace.Frame{{Position: trace.Position{Sequence: 6}, Chunk: as.Chunk{Usage: &as.Usage{TotalTokens: 30}}}}},
 	}}

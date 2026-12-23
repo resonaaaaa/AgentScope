@@ -115,7 +115,13 @@ func (w worker) execute(parent context.Context, a d.Assignment) {
 		telemetry.Attr(parent, "checkpoint.id", lease.ResumeCheckpointID)
 		metadata["resume_checkpoint_id"], _ = json.Marshal(lease.ResumeCheckpointID)
 	}
-	run, err := scope.StartRun(ctx, as.RunOptions{Metadata: metadata})
+	def := a.Task.Definition
+	// The worker's effective empty configuration is an explicit JSON object.
+	config := def.Config
+	if config == nil {
+		config = json.RawMessage("{}")
+	}
+	run, err := scope.StartRun(ctx, as.RunOptions{Metadata: metadata, AgentType: def.AgentType, AgentVersion: def.AgentVersion, Config: config, Input: as.JSONEvidence(def.Input)})
 	if err != nil {
 		w.reportFailure(parent, path, v, "recording_unavailable")
 		return
@@ -128,7 +134,7 @@ func (w worker) execute(parent context.Context, a d.Assignment) {
 		}
 		return
 	}
-	def := a.Task.Definition
+
 	recovery := &recovery{worker: w, path: path, token: l.FencingToken, source: lease.ResumeCheckpointID, target: AgentKey{def.AgentType, def.AgentVersion, def.SchemaVersion}}
 	result := w.invoke(observer.Context(ctx), def, &Execution{run: run, recovery: recovery})
 	end()
@@ -148,11 +154,14 @@ func (w worker) execute(parent context.Context, a d.Assignment) {
 	if action == d.Complete && result.err != nil {
 		action = d.Fail
 		v.Failure = classify(result.err)
-		outcome = as.RunOutcome{Status: as.RunStatusFailed, Error: &as.RunError{Code: v.Failure.Code, Message: v.Failure.Message}}
+		outcome = as.RunOutcome{Status: as.RunStatusFailed, Error: &as.RunError{Kind: "agent", Code: v.Failure.Code, Message: v.Failure.Message}}
 	}
 	telemetry.Attr(parent, "attempt.outcome", string(outcome.Status))
 	if outcome.Status != as.RunStatusSucceeded {
 		telemetry.Failed(parent)
+	}
+	if action == d.Complete {
+		outcome.Output = as.JSONEvidence(result.output)
 	}
 	finishErr := run.Finish(ctx, outcome)
 	switch why {

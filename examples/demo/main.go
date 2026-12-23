@@ -1,11 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"reflect"
 	"strings"
 	"time"
 
@@ -23,10 +19,8 @@ import (
 	"github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/internal/demoagent"
 	"github.com/resonaaaaa/AgentScope/internal/demotools"
-	mysqlstorage "github.com/resonaaaaa/AgentScope/internal/storage/mysql"
 	"github.com/resonaaaaa/AgentScope/provider/deepseek"
-	"github.com/resonaaaaa/AgentScope/recording"
-	"github.com/resonaaaaa/AgentScope/replay"
+	mysqlstorage "github.com/resonaaaaa/AgentScope/storage/mysql"
 )
 
 const (
@@ -91,27 +85,35 @@ func runDemo(ctx context.Context, args []string, output io.Writer) error {
 		return err
 	}
 
-	switch opts.mode {
-	case modeLive:
-		return runLive(ctx, opts, config, output)
-	case modeRecord:
-		return runRecord(ctx, opts, config, output)
-	case modeReplay:
+	var cfg = agentscope.ScopeConfig{Mode: agentscope.Mode(opts.mode)}
+	var model agentscope.ModelExecutor
+	if opts.mode != modeReplay {
+		model, err = newDeepSeekModel(config)
+		if err != nil {
+			return err
+		}
+	}
+	if opts.mode != modeLive {
+		if opts.mode == modeRecord {
+			if err = mysqlstorage.MigrateUp(ctx, config.mysqlDSN); err != nil {
+				return err
+			}
+		}
 		db, err := openRecordingDB(ctx, config.mysqlDSN)
 		if err != nil {
 			return err
 		}
 		defer db.Close()
-		store, err := mysqlstorage.NewRecorder(db)
+		store, err := mysqlstorage.New(db)
 		if err != nil {
 			return err
 		}
-		return runReplay(ctx, store, opts, config.model, output)
-	default:
-		return fmt.Errorf("unsupported mode %q", opts.mode)
+		defer store.Close()
+		cfg.Recorder = store
+		cfg.SnapshotReader = store
 	}
+	return execute(ctx, cfg, model, opts, config.model, output)
 }
-
 func parseDemoArgs(args []string) (demoOptions, error) {
 	fs := flag.NewFlagSet("demo", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -152,169 +154,72 @@ func parseDemoArgs(args []string) (demoOptions, error) {
 	return opts, nil
 }
 
-func runLive(ctx context.Context, opts demoOptions, config demoConfig, output io.Writer) error {
-	model, err := newDeepSeekModel(config)
-	if err != nil {
-		return err
-	}
-	registry := &agentscope.LegacyToolRegistry{}
+func execute(ctx context.Context, cfg agentscope.ScopeConfig, model agentscope.ModelExecutor, opts demoOptions, modelName string, out io.Writer) error {
+	registry := agentscope.NewToolRegistry()
 	for _, tool := range demotools.ProductTools() {
-		if err := registry.Register(tool); err != nil {
-			return fmt.Errorf("register tool %q: %w", tool.Definition.Name, err)
+		if err := registry.Register(tool.Definition, tool.Executor); err != nil {
+			return err
 		}
 	}
-	agentConfig, _, _, err := buildDemoAgentConfig(config.model)
+	cfg.ToolRegistry = registry
+	scope, err := agentscope.NewScope(cfg)
 	if err != nil {
 		return err
 	}
-	answer, err := executeDemoAgent(model, registry, agentConfig, opts.input)(ctx)
-	if err != nil {
-		return fmt.Errorf("run agent: %w", err)
-	}
-	if _, err := fmt.Fprintln(output, answer.Content); err != nil {
-		return fmt.Errorf("write answer: %w", err)
-	}
-	return nil
-}
-
-func runRecord(ctx context.Context, opts demoOptions, config demoConfig, output io.Writer) error {
-	model, err := newDeepSeekModel(config)
-	if err != nil {
-		return err
-	}
-	db, err := openRecordingDB(ctx, config.mysqlDSN)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if err := mysqlstorage.MigrateUp(ctx, config.mysqlDSN); err != nil {
-		return fmt.Errorf("migrate MySQL recorder: %w", err)
-	}
-
-	recorder, err := mysqlstorage.NewRecorder(db)
-	if err != nil {
-		return err
-	}
-	return recordDemo(ctx, recorder, model, opts, config.model, output)
-}
-
-func recordDemo(ctx context.Context, recorder recording.Recorder, model agentscope.Model, opts demoOptions, modelName string, output io.Writer) error {
-	runID, err := newDemoRunID()
-	if err != nil {
-		return fmt.Errorf("create run ID: %w", err)
-	}
-	recordedModel, err := recording.NewRecordingModel(model, recorder, runID)
-	if err != nil {
-		return fmt.Errorf("record DeepSeek model: %w", err)
-	}
-	registry := &agentscope.LegacyToolRegistry{}
-	for _, tool := range demotools.ProductTools() {
-		wrapped, err := recording.NewRecordingToolExecutor(tool.Definition.Name, tool.Executor, recorder, runID)
+	defer scope.Close()
+	if cfg.Mode == agentscope.ModeReplay && !opts.hasInput {
+		events, err := cfg.SnapshotReader.Snapshot(ctx, opts.runID)
 		if err != nil {
-			return fmt.Errorf("record tool %q: %w", tool.Definition.Name, err)
+			return err
 		}
-		tool.Executor = wrapped
-		if err := registry.Register(tool); err != nil {
-			return fmt.Errorf("register tool %q: %w", tool.Definition.Name, err)
-		}
-	}
-	agentConfig, _, configJSON, err := buildDemoAgentConfig(modelName)
-	if err != nil {
-		return err
-	}
-	run := recording.Run{
-		ID: runID, AgentType: demoAgentType, AgentVersion: demoAgentVersion,
-		Input: opts.input, Config: configJSON,
-	}
-	answer, err := recording.RecordRun(ctx, recorder, run, executeDemoAgent(recordedModel, registry, agentConfig, opts.input))
-	if err != nil {
-		var writeErr *recording.WriteError
-		if !errors.As(err, &writeErr) || writeErr.Stage != "run_started" {
-			if _, outErr := fmt.Fprintf(output, "Run ID: %s\n", runID); outErr != nil {
-				return errors.Join(fmt.Errorf("run agent (run %s): %w", runID, err), fmt.Errorf("write run ID: %w", outErr))
-			}
-		}
-		return fmt.Errorf("run agent (run %s): %w", runID, err)
-	}
-	if _, err := fmt.Fprintf(output, "%s\nRun ID: %s\n", answer.Content, runID); err != nil {
-		return fmt.Errorf("write answer: %w", err)
-	}
-	return nil
-}
-
-func runReplay(ctx context.Context, reader replay.SnapshotReader, opts demoOptions, modelName string, output io.Writer) error {
-	if reader == nil {
-		return errors.New("replay snapshot reader is nil")
-	}
-	if strings.TrimSpace(opts.runID) == "" || strings.TrimSpace(opts.runID) != opts.runID {
-		return errors.New("-run-id is required in replay mode without surrounding whitespace")
-	}
-	runID := opts.runID
-	session, err := replay.OpenSession(ctx, reader, runID)
-	if err != nil {
-		return fmt.Errorf("open replay session: %w", err)
-	}
-
-	input := opts.input
-	if !opts.hasInput {
-		input = session.Run().Input
-	}
-
-	replayModel, err := replay.NewReplayModel(session)
-	if err != nil {
-		return fmt.Errorf("create replay model: %w", err)
-	}
-	registry := &agentscope.LegacyToolRegistry{}
-	for _, tool := range demotools.ProductTools() {
-		replayTool, err := replay.NewReplayToolExecutor(tool.Definition.Name, session)
+		v, err := agentscope.ReadEvents(opts.runID, events)
 		if err != nil {
-			return fmt.Errorf("create replay tool %q: %w", tool.Definition.Name, err)
+			return err
 		}
-		tool.Executor = replayTool
-		if err := registry.Register(tool); err != nil {
-			return fmt.Errorf("register tool %q: %w", tool.Definition.Name, err)
+		in := v[0].Options.Input
+		if in == nil || in.Type != "text" || json.Unmarshal(in.Data, &opts.input) != nil {
+			return agentscope.ErrInsufficientEvidence
 		}
 	}
-
-	agentConfig, currentSnapshot, _, err := buildDemoAgentConfig(modelName)
+	config, _, raw, err := buildDemoAgentConfig(modelName)
 	if err != nil {
 		return err
 	}
-	compareConfig := func(recordedRaw json.RawMessage) error {
-		var recorded demoAgentSnapshot
-		decoder := json.NewDecoder(bytes.NewReader(recordedRaw))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&recorded); err != nil {
-			return fmt.Errorf("decode recorded config: %w", err)
-		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
-			return errors.New("recorded config has trailing JSON")
-		}
-		if !reflect.DeepEqual(recorded, currentSnapshot) {
-			return fmt.Errorf("recorded config (model=%q, max_model_call=%d) differs from current config (model=%q, max_model_call=%d)",
-				recorded.ModelName, recorded.MaxModelCall, currentSnapshot.ModelName, currentSnapshot.MaxModelCall)
-		}
-		return nil
-	}
-
-	result, err := replay.ReplayRun(ctx, session, input, compareConfig, executeDemoAgent(replayModel, registry, agentConfig, input))
+	run, err := scope.StartRun(ctx, agentscope.RunOptions{ReplaySourceRunID: opts.runID, StrictReplay: cfg.Mode == agentscope.ModeReplay, Input: agentscope.TextEvidence(opts.input), AgentType: demoAgentType, AgentVersion: demoAgentVersion, Config: raw})
 	if err != nil {
-		return fmt.Errorf("replay agent: %w", err)
+		return err
 	}
-	if result.AgentErr != nil {
-		if _, err := fmt.Fprintf(output, "Replayed historical failure: %v\nRun ID: %s\n", result.AgentErr, runID); err != nil {
-			return fmt.Errorf("write replay result: %w", err)
+	answer, execErr := demoagent.NewAgent(run, model, scope.ToolRegistry(), config).Run(ctx, opts.input)
+	result := agentscope.RunOutcome{Status: agentscope.RunStatusSucceeded, Output: agentscope.MessageEvidence(answer)}
+	if execErr != nil {
+		code := "execution"
+		if errors.Is(execErr, context.DeadlineExceeded) {
+			code = "timeout"
+		} else if errors.Is(execErr, context.Canceled) {
+			code = "cancelled"
 		}
-		return nil
+		result = agentscope.RunOutcome{Status: agentscope.RunStatusFailed, Error: &agentscope.RunError{Kind: "agent", Code: code, Message: "demo execution failed"}}
 	}
-	if _, err := fmt.Fprintf(output, "%s\nRun ID: %s\n", result.Output.Content, runID); err != nil {
-		return fmt.Errorf("write answer: %w", err)
+	finishErr := run.Finish(ctx, result)
+	if cfg.Mode == agentscope.ModeRecord {
+		if _, err := fmt.Fprintln(out, "Run ID:", run.ID()); err != nil {
+			return errors.Join(execErr, finishErr, err)
+		}
 	}
-	return nil
+	if finishErr != nil {
+		return errors.Join(execErr, finishErr)
+	}
+	if execErr != nil {
+		if cfg.Mode == agentscope.ModeReplay && run.FirstDivergence() == nil {
+			_, err = fmt.Fprintln(out, "Replayed failure:", result.Error.Code)
+			return err
+		}
+		return fmt.Errorf("run %s: %w", run.ID(), execErr)
+	}
+	_, err = fmt.Fprintln(out, answer.Content)
+	return err
 }
-
-func newDeepSeekModel(config demoConfig) (agentscope.Model, error) {
+func newDeepSeekModel(config demoConfig) (agentscope.ModelExecutor, error) {
 	client, err := deepseek.NewClient(config.apiKey, config.baseURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create DeepSeek client: %w", err)
@@ -350,25 +255,6 @@ func buildDemoAgentConfig(modelName string) (demoagent.AgentConfig, demoAgentSna
 		return demoagent.AgentConfig{}, demoAgentSnapshot{}, nil, fmt.Errorf("encode agent config: %w", err)
 	}
 	return agentConfig, snapshot, configJSON, nil
-}
-
-func executeDemoAgent(model agentscope.Model, registry *agentscope.LegacyToolRegistry, config demoagent.AgentConfig, input string) func(context.Context) (agentscope.Message, error) {
-	agent := demoagent.NewAgent(model, registry, config)
-	return func(ctx context.Context) (agentscope.Message, error) {
-		answer, err := agent.Run(ctx, input)
-		if err == nil && strings.TrimSpace(answer.Content) == "" {
-			return agentscope.Message{}, errors.New("agent returned an empty answer")
-		}
-		return answer, err
-	}
-}
-
-func newDemoRunID() (string, error) {
-	var value [16]byte
-	if _, err := rand.Read(value[:]); err != nil {
-		return "", err
-	}
-	return "run-" + hex.EncodeToString(value[:]), nil
 }
 
 func loadDemoConfig(mode demoMode) (demoConfig, error) {

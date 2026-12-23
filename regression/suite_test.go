@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/resonaaaaa/AgentScope/evaluate"
-	"github.com/resonaaaaa/AgentScope/inspect"
+	"github.com/resonaaaaa/AgentScope/analysis/evaluate"
+
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
@@ -40,11 +40,15 @@ func load(t *testing.T, name string) Resolution {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	loaded, err := (snapshotfile.Loader{}).Load(t.Context(), f)
+	loaded, err := snapshotfile.LoadSDKSnapshot(t.Context(), f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Resolution{loaded.Snapshot, loaded.Format}
+	events, err := loaded.Snapshot(t.Context(), loaded.RunID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Resolution{events, snapshotfile.ReplaySnapshot}
 }
 
 func TestInvalidSuite(t *testing.T) {
@@ -115,9 +119,7 @@ func TestSuiteCancellationAndRuleParity(t *testing.T) {
 	const cfg = `{"schema_version":"1.0.0","rules":[{"id":"no-delete","type":"tool.count","tool":"delete","max":0},{"id":"null","type":"output.json","path":"/value","expected":null},{"id":"tokens","type":"budget.total_tokens","max":100}]}`
 	s := parse(t, config(`[{"id":"r","config":`+cfg+`}]`, `[{"id":"one","rule_set":"r","candidate":`+candidate+`},{"id":"two","rule_set":"r","candidate":`+candidate+`}]`))
 	trace := load(t, "diff-baseline")
-	trace.Snapshot.Run.Output.Content = `{"value":null}`
-	trace.Snapshot.Events[len(trace.Snapshot.Events)-1].Output.Content = trace.Snapshot.Run.Output.Content
-	input, err := inspect.Build(trace.Snapshot)
+	input, err := build(trace)
 	if err != nil {
 		t.Fatal(err)
 	}

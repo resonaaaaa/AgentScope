@@ -305,4 +305,27 @@ func checkExecution(t *testing.T, url string, svc *application.Service, records 
 			t.Fatal(i, events[i].Kind)
 		}
 	}
+
+	views, err := as.ReadEvents(*a[0].RunID, events)
+	must(t, err)
+	opts := *views[0].Options
+	if opts.Input == nil || opts.Input.Type != "json" || string(opts.Input.Data) != string(result.Result) || opts.AgentType != "echo" || opts.AgentVersion != "1" {
+		t.Fatal("incomplete task evidence")
+	}
+	opts.StrictReplay = true
+	opts.ReplaySourceRunID = *a[0].RunID
+	offline, err := as.NewScope(as.ScopeConfig{Mode: as.ModeReplay, SnapshotReader: records})
+	must(t, err)
+	replay, err := offline.StartRun(ctx, opts)
+	must(t, err)
+	modelReq := as.ModelRequest{Model: "local-echo", Messages: []as.Message{{Role: as.RoleUser, Content: string(opts.Input.Data)}}}
+	resp, ref, err := replay.ModelCall(ctx, modelReq, nil, as.ModelCallOptions{InvocationKey: "plan"})
+	must(t, err)
+	answer, err := replay.ExecuteTool(ctx, ref, resp.Message.ToolCalls[0], nil)
+	must(t, err)
+	if string(answer.Result.Output) != string(result.Result) {
+		t.Fatal("offline answer changed")
+	}
+	must(t, replay.Finish(ctx, as.RunOutcome{Status: as.RunStatusSucceeded, Output: as.JSONEvidence(answer.Result.Output)}))
+	must(t, offline.Close())
 }

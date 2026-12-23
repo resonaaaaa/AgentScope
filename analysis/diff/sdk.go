@@ -2,9 +2,6 @@
 package diff
 
 import (
-	"bytes"
-	"reflect"
-
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/trace"
 )
@@ -56,7 +53,7 @@ func unique(parent, child trace.Step) bool {
 	n := 0
 	if parent.Response != nil {
 		for _, d := range parent.Response.Message.ToolCalls {
-			if d.Name == child.Name && bytes.Equal(d.Arguments, child.Arguments) {
+			if d.Name == child.Name && equalJSON(d.Arguments, child.Arguments) {
 				n++
 			}
 		}
@@ -73,7 +70,7 @@ func Align(a, b trace.Trace) []Pair {
 	for i, s := range a.Steps {
 		p := Pair{Left: s.Start.Sequence, Match: "left_only"}
 		k := x.key(s)
-		if a.Version != 2 || b.Version != 2 || k.key == "" {
+		if a.Version != trace.Version || b.Version != trace.Version || k.key == "" {
 			p.Match = "unknown"
 		} else if j, ok := y.byID[k]; ok {
 			other := b.Steps[j]
@@ -86,7 +83,7 @@ func Align(a, b trace.Trace) []Pair {
 			if j, ok := y.byParent[k.key][*s.DeclarationIndex]; ok {
 				o := b.Steps[j]
 				_, stable := x.byID[y.key(o)]
-				if !stable && o.Name == s.Name && bytes.Equal(o.Arguments, s.Arguments) {
+				if !stable && o.Name == s.Name && equalJSON(o.Arguments, s.Arguments) {
 					p.Match = "ambiguous"
 					if unique(x.models[s.SourceModelCallID], s) && unique(y.models[o.SourceModelCallID], o) {
 						p.Match = "candidate"
@@ -101,36 +98,11 @@ func Align(a, b trace.Trace) []Pair {
 	for j, s := range b.Steps {
 		if !used[j] {
 			match := "right_only"
-			if a.Version != 2 || b.Version != 2 {
+			if a.Version != trace.Version || b.Version != trace.Version {
 				match = "unknown"
 			}
 			pairs = append(pairs, Pair{Right: s.Start.Sequence, Match: match})
 		}
 	}
 	return pairs
-}
-
-func changes(a, b trace.Step) []string {
-	var out []string
-	if a.Name != b.Name || a.Stream != b.Stream || !reflect.DeepEqual(a.Request, b.Request) || !bytes.Equal(a.Arguments, b.Arguments) {
-		out = append(out, "input")
-	}
-	if (a.End == nil) != (b.End == nil) || !reflect.DeepEqual(a.Response, b.Response) || !bytes.Equal(a.Output, b.Output) {
-		out = append(out, "result")
-	}
-	if !reflect.DeepEqual(a.Failure, b.Failure) || !reflect.DeepEqual(a.BusinessError, b.BusinessError) {
-		out = append(out, "error")
-	}
-	if !reflect.DeepEqual(a.DeclarationIndex, b.DeclarationIndex) {
-		out = append(out, "declaration_position")
-	}
-	if len(a.Frames) != len(b.Frames) {
-		return append(out, "frames")
-	}
-	for i, f := range a.Frames {
-		if !reflect.DeepEqual(f.Chunk, b.Frames[i].Chunk) {
-			return append(out, "frames")
-		}
-	}
-	return out
 }

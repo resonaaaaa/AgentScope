@@ -5,13 +5,18 @@ import (
 )
 
 type historicalCall struct {
-	id     string
-	start  callStart
-	end    *callEnd
-	chunks []Chunk
+	seq, endSeq uint64
+	id          string
+	start       callStart
+	end         *callEnd
+	chunks      []Chunk
 }
 type replaySession struct {
-	calls map[identity]*historicalCall
+	options RunOptions
+	outcome *RunOutcome
+	last    uint64
+	order   []*historicalCall
+	calls   map[identity]*historicalCall
 }
 
 func indexHistory(runID string, events []ExecutionEvent) (*replaySession, error) {
@@ -31,6 +36,12 @@ func indexHistory(runID string, events []ExecutionEvent) (*replaySession, error)
 			if ValidateEvent(e) != nil || e.Kind == EventRunFinished && i != len(events)-1 {
 				return nil, ErrReplayIntegrity
 			}
+			if i == 0 {
+				decode(e.Payload, &s.options)
+			} else {
+				s.last = e.Sequence
+				decode(e.Payload, &s.outcome)
+			}
 		case EventModelCallStarted, EventToolCallStarted:
 			var start callStart
 			if e.CallID == "" || byID[e.CallID] != nil || !decode(e.Payload, &start) || !start.valid(e.Kind == EventModelCallStarted) {
@@ -39,9 +50,10 @@ func indexHistory(runID string, events []ExecutionEvent) (*replaySession, error)
 			if s.calls[start.Identity] != nil {
 				return nil, errors.Join(ErrReplayIntegrity, ErrReplayAmbiguous)
 			}
-			call := &historicalCall{id: e.CallID, start: start}
+			call := &historicalCall{seq: e.Sequence, id: e.CallID, start: start}
 			byID[e.CallID] = call
 			s.calls[start.Identity] = call
+			s.order = append(s.order, call)
 		case EventModelCallFinished, EventToolCallFinished, EventModelStreamChunk:
 			if byID[e.CallID] == nil {
 				return nil, ErrReplayIntegrity
@@ -73,6 +85,7 @@ func indexHistory(runID string, events []ExecutionEvent) (*replaySession, error)
 				return nil, ErrReplayIntegrity
 			}
 			call.end = &end
+			call.endSeq = e.Sequence
 		}
 	}
 	return s, nil

@@ -1,2 +1,0 @@
-DROP TABLE IF EXISTS execution_events;
-DROP TABLE IF EXISTS runs;

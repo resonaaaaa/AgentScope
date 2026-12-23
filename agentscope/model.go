@@ -1,9 +1,5 @@
 package agentscope
 
-import (
-	"context"
-)
-
 // ModelRequest contains the inputs to one model call.
 type ModelRequest struct {
 	Model      string           `json:"model"`
@@ -50,9 +46,4 @@ type Usage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
-}
-
-// Model generates a response to a model request.
-type Model interface {
-	Generate(ctx context.Context, request ModelRequest) (ModelResponse, error)
 }

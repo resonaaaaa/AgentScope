@@ -32,10 +32,10 @@ var errOperationClosed = errors.New("operation is not running")
 
 // beginOperation reserves an active slot before writing the domain Started event.
 func (r *Run) beginOperation(ctx context.Context, started ExecutionEvent) (*operation, error) {
-	return r.beginCall(ctx, started, CallInfo{})
+	return r.beginCall(ctx, started, CallInfo{}, identity{}, nil)
 }
 
-func (r *Run) beginCall(ctx context.Context, started ExecutionEvent, info CallInfo) (*operation, error) {
+func (r *Run) beginCall(ctx context.Context, started ExecutionEvent, info CallInfo, id identity, history *historicalCall) (*operation, error) {
 	if ctx == nil || started.Kind == "" {
 		r.reject(info.Kind, RejectInvalid)
 		return nil, validationError("beginOperation", r.id, ErrInvalidConfig, nil)
@@ -46,6 +46,32 @@ func (r *Run) beginCall(ctx context.Context, started ExecutionEvent, info CallIn
 		r.mu.Unlock()
 		r.reject(info.Kind, RejectNotOpen)
 		return nil, validationError("beginOperation", r.id, ErrRunNotOpen, nil)
+	}
+	// Reserve identity and the active slot together so Finish never sees a
+	// consumed replay call that has not yet been admitted.
+	reserve := id.Kind != "" && (id.Kind != "model" || id.Key != "")
+	if reserve {
+		if r.used[id] {
+			if r.options.StrictReplay {
+				r.diverge("call.duplicate")
+			}
+			r.mu.Unlock()
+			r.reject(info.Kind, RejectDuplicate)
+			if history != nil {
+				return nil, ErrReplayAlreadyConsumed
+			}
+			if id.Kind == "model" {
+				return nil, ErrModelInvocationAlreadyUsed
+			}
+			return nil, ErrToolInvocationAlreadyUsed
+		}
+		if r.options.StrictReplay && r.history.order[len(r.used)] != history {
+			err := r.diverge("call.order")
+			r.mu.Unlock()
+			r.reject(info.Kind, RejectMismatch)
+			return nil, err
+		}
+		r.used[id] = true
 	}
 	parent := r.parent
 	r.active[op.id] = op
@@ -68,6 +94,11 @@ func (r *Run) beginCall(ctx context.Context, started ExecutionEvent, info CallIn
 		}
 	}
 	if err != nil {
+		if reserve && !errors.Is(err, ErrCommitUnknown) {
+			r.mu.Lock()
+			delete(r.used, id)
+			r.mu.Unlock()
+		}
 		op.observeFailure(err, FailureStageStartedRecording)
 		op.release(opFailed)
 		op.observation.end()

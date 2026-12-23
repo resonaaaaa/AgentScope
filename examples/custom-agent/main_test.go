@@ -120,15 +120,15 @@ func TestTwoRounds(t *testing.T) {
 			t.Fatal(pair)
 		}
 	}
-	if got := diff.Align(base, split)[0].Changes; !slices.Equal(got, []string{"frames"}) {
+	if got := diff.Align(base, split)[0].Changes; !slices.Equal(got, []string{"frames[0]"}) {
 		t.Fatal(got)
 	}
 	pairs := diff.Align(base, changed)
-	if !slices.Contains(pairs[0].Changes, "result") {
+	if !slices.Contains(pairs[0].Changes, "response.message.tool_calls") {
 		t.Fatal(pairs)
 	}
 	for i, tool := range base.Steps[1:3] {
-		if slices.Contains(pairs[i+1].Changes, "input") != (tool.ToolCallID == "left") {
+		if slices.Contains(pairs[i+1].Changes, "tool.arguments") != (tool.ToolCallID == "left") {
 			t.Fatal(pairs)
 		}
 	}

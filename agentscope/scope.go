@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"slices"
+
 	"strings"
 	"sync"
 )
@@ -74,20 +74,23 @@ func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	options := RunOptions{ReplaySourceRunID: opts.ReplaySourceRunID}
-	if opts.Metadata != nil {
-		options.Metadata = make(map[string]json.RawMessage, len(opts.Metadata))
+	if !opts.valid() || opts.StrictReplay && opts.ReplaySourceRunID == "" {
+		return nil, ErrInvalidConfig
 	}
 	for key, value := range opts.Metadata {
-		if strings.TrimSpace(key) == "" || !json.Valid(value) {
-			return nil, validationError("StartRun", "", ErrInvalidConfig, errors.New("invalid run metadata"))
+		if !json.Valid(value) || strings.TrimSpace(key) == "" {
+			return nil, ErrInvalidConfig
 		}
-		options.Metadata[key] = slices.Clone(value)
 	}
-	payload, err := json.Marshal(options)
+	payload, err := json.Marshal(opts)
 	if err != nil {
 		return nil, validationError("StartRun", "", ErrInvalidConfig, err)
 	}
+	var options RunOptions
+	if err = json.Unmarshal(payload, &options); err != nil {
+		return nil, err
+	}
+	options.StrictReplay = opts.StrictReplay
 	r := &Run{id: newID(), scope: s, parent: ctx, state: runOpen, options: options, active: make(map[string]*operation)}
 	s.mu.Lock()
 	if s.state != scopeOpen {
@@ -115,6 +118,9 @@ func (s *Scope) StartRun(ctx context.Context, opts RunOptions) (*Run, error) {
 		events, readErr := reader.Snapshot(ctx, opts.ReplaySourceRunID)
 		if readErr == nil {
 			r.history, readErr = indexHistory(opts.ReplaySourceRunID, events)
+		}
+		if readErr == nil && options.StrictReplay {
+			readErr = r.history.checkStart(options)
 		}
 		if readErr != nil {
 			s.unregister(r)

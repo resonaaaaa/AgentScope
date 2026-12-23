@@ -26,7 +26,7 @@ func requireAdapter(t *testing.T, client *Client) *Adapter {
 	return adapter
 }
 
-func TestAdapterGenerate(t *testing.T) {
+func TestAdapterCall(t *testing.T) {
 	client, _ := newTLSClient(t, func(w http.ResponseWriter, r *http.Request) {
 		var request deepSeekRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -38,12 +38,12 @@ func TestAdapterGenerate(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"Hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)
 	})
-	var model agentscope.Model = requireAdapter(t, client)
-	response, err := model.Generate(context.Background(), agentscope.ModelRequest{
+	var model agentscope.ModelExecutor = requireAdapter(t, client)
+	response, err := model.Call(context.Background(), agentscope.ModelRequest{
 		Model: "deepseek-flash", Messages: []agentscope.Message{{Role: agentscope.RoleUser, Content: "Hello"}},
 	})
 	if err != nil {
-		t.Fatalf("Generate: %v", err)
+		t.Fatalf("Call: %v", err)
 	}
 	if response.Message.Role != agentscope.RoleAssistant || response.Message.Content != "Hi" ||
 		response.FinishReason != agentscope.FinishReasonStop || response.Usage == nil ||
@@ -60,7 +60,7 @@ func TestAdapterGenerateErrors(t *testing.T) {
 		t.Fatal("nil client was accepted")
 	}
 	var nilAdapter *Adapter
-	if _, err := nilAdapter.Generate(context.Background(), request); err == nil {
+	if _, err := nilAdapter.Call(context.Background(), request); err == nil {
 		t.Fatal("nil adapter was accepted")
 	}
 
@@ -71,12 +71,12 @@ func TestAdapterGenerateErrors(t *testing.T) {
 	})
 	invalid := request
 	invalid.Messages = []agentscope.Message{{Role: agentscope.Role("unknown"), Content: "Hello"}}
-	if _, err := requireAdapter(t, client).Generate(context.Background(), invalid); err == nil || calls.Load() != 0 {
+	if _, err := requireAdapter(t, client).Call(context.Background(), invalid); err == nil || calls.Load() != 0 {
 		t.Fatalf("request mapping error = %v; server calls = %d", err, calls.Load())
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := requireAdapter(t, client).Generate(ctx, request); !errors.Is(err, context.Canceled) {
+	if _, err := requireAdapter(t, client).Call(ctx, request); !errors.Is(err, context.Canceled) {
 		t.Fatalf("context error = %v; want context.Canceled", err)
 	}
 
@@ -84,7 +84,7 @@ func TestAdapterGenerateErrors(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 		fmt.Fprint(w, `{"error":{"type":"rate_limit","code":"slow_down","message":"retry later"}}`)
 	})
-	_, err := requireAdapter(t, apiClient).Generate(context.Background(), request)
+	_, err := requireAdapter(t, apiClient).Call(context.Background(), request)
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("API error = %v; want HTTP 429 APIError", err)
@@ -93,7 +93,7 @@ func TestAdapterGenerateErrors(t *testing.T) {
 	badResponseClient, _ := newTLSClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"Hi"},"finish_reason":"unknown"}]}`)
 	})
-	if _, err := requireAdapter(t, badResponseClient).Generate(context.Background(), request); err == nil {
+	if _, err := requireAdapter(t, badResponseClient).Call(context.Background(), request); err == nil {
 		t.Fatal("response mapping accepted unknown finish reason")
 	}
 }
@@ -448,7 +448,6 @@ func TestToolCallsFinishReasonRequiresToolCalls(t *testing.T) {
 	}
 }
 
-
 func TestRejectsReasoningContent(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
@@ -470,5 +469,26 @@ func TestRejectsReasoningContent(t *testing.T) {
 				t.Fatalf("toDeepSeekResponse error = %v, wantErr=%v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestRunModelCallOnce(t *testing.T) {
+	var calls atomic.Int32
+	client, _ := newTLSClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)
+	})
+	scope, _ := agentscope.NewScope(agentscope.ScopeConfig{Mode: agentscope.ModeLive})
+	defer scope.Close()
+	run, err := scope.StartRun(t.Context(), agentscope.RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := run.ModelCall(t.Context(), agentscope.ModelRequest{Model: "deepseek-flash", Messages: []agentscope.Message{{Role: agentscope.RoleUser, Content: "hello"}}}, requireAdapter(t, client), agentscope.ModelCallOptions{InvocationKey: "main"})
+	if err != nil || calls.Load() != 1 || got.Message.Content != "ok" || got.Usage == nil || got.Usage.TotalTokens != 3 {
+		t.Fatal(calls.Load(), got, err)
+	}
+	if err = run.Finish(t.Context(), agentscope.RunOutcome{Status: agentscope.RunStatusSucceeded, Output: agentscope.MessageEvidence(got.Message)}); err != nil {
+		t.Fatal(err)
 	}
 }

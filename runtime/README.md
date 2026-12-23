@@ -193,7 +193,7 @@ Agent 类型、版本或 Schema 不匹配时拒绝恢复。需要转换同类型
 
 成功结果以保留数字字面量的规范化 JSON 字节写入 task_results。结果、Attempt、任务状态、租约删除、事件与 Outbox 在同一事务内提交。SDK 记录由 Worker 单独写入，Run 元数据包含 task_id、attempt_id 和 worker_id。进程崩溃后可按 attempts 返回的 run_id 查看已落库的部分事件。
 
-[迁移](infrastructure/mysql/migrations/) 使用独立 runtime_schema_migrations 版本表。与 M3 共享迁移执行代码，保留 M3 原有表、脚本和版本记录。运行时不自动执行迁移，也不执行 down。
+[迁移](infrastructure/mysql/migrations/) 使用独立 runtime_schema_migrations 版本表。与 Recording 共用迁移执行代码。Recording 使用独立的 recording_schema_migrations 和 001_sdk 空库基线，切换时应一起更新配套实验库。运行时不自动执行迁移，也不执行 down。
 
 ## 验证
 

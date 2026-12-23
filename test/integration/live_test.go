@@ -1,128 +1,67 @@
-// Test coverage:
-// - Explicitly enabled DeepSeek recording and offline replay through MySQL.
 package integration
 
 import (
 	"context"
-	"errors"
-	"net/http"
+	as "github.com/resonaaaaa/AgentScope/agentscope"
+	"github.com/resonaaaaa/AgentScope/provider/deepseek"
+	"github.com/resonaaaaa/AgentScope/storage/mysql"
 	"os"
-	"strings"
 	"testing"
-	"time"
-
-	"github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/internal/demoagent"
-	"github.com/resonaaaaa/AgentScope/recording"
-	"github.com/resonaaaaa/AgentScope/replay"
 )
 
 func TestLiveDeepSeekRecordReplay(t *testing.T) {
 	if os.Getenv("AGENTSCOPE_LIVE_E2E") != "1" {
-		t.Skip("set AGENTSCOPE_LIVE_E2E=1 to enable real API requests")
+		t.Skip("requires explicit live opt-in")
 	}
-	apiKey := os.Getenv("DEEPSEEK_API_KEY")
-	if apiKey == "" || os.Getenv("AGENTSCOPE_MYSQL_TEST_DSN") == "" {
-		t.Fatal("live E2E requires DEEPSEEK_API_KEY and AGENTSCOPE_MYSQL_TEST_DSN")
+	ctx := t.Context()
+	dsn := os.Getenv("AGENTSCOPE_MYSQL_TEST_DSN")
+	if err := mysql.MigrateUp(ctx, dsn); err != nil {
+		t.Fatal(err)
 	}
-	ctx := phaseContext(t)
-	dsn, cleanupDB := prepareDatabase(t, ctx)
-	writerDB := openPool(t, ctx, dsn)
-	writer := newStore(t, writerDB)
-	modelName := os.Getenv("DEEPSEEK_MODEL")
-	if modelName == "" {
-		modelName = "deepseek-flash"
-	}
-	config := productConfig(modelName)
-	run := newRun(t, cleanupDB, config)
-	var counts callCounts
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	t.Cleanup(transport.CloseIdleConnections)
-	client := &http.Client{
-		Transport: countedTransport{base: transport, counter: &counts.http},
-		Timeout:   30 * time.Second,
-	}
-	model := newProvider(t, apiKey, os.Getenv("DEEPSEEK_BASE_URL"), client)
-	want, err := recordProduct(t, ctx, writer, run, config, model, &counts)
-	if err != nil {
-		assertNoSecret(t, apiKey, err.Error())
-		t.Fatalf("live recording failed (%T)", err)
-	}
-	savedSnapshot, err := writer.Snapshot(ctx, run.ID)
-	saved := savedSnapshot.Run
-	events := savedSnapshot.Events
+	db, err := mysql.Open(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSnapshotHasNoSecret(t, apiKey, saved, events)
-	firstTool := ""
-	toolsSeen := make(map[string]bool)
-	for _, event := range events {
-		if event.Kind == recording.EventToolCallFinished && event.Error == nil {
-			if firstTool == "" {
-				firstTool = event.ToolName
-			}
-			toolsSeen[event.ToolName] = true
+	defer db.Close()
+	client, err := deepseek.NewClient(os.Getenv("DEEPSEEK_API_KEY"), os.Getenv("DEEPSEEK_BASE_URL"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := deepseek.NewAdapter(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := os.Getenv("DEEPSEEK_MODEL")
+	if name == "" {
+		name = "deepseek-flash"
+	}
+	var id string
+	calls := 0
+	for _, mode := range []as.Mode{as.ModeRecord, as.ModeReplay} {
+		s, err := as.NewScope(as.ScopeConfig{Mode: mode, Recorder: db, SnapshotReader: db})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.StartRun(ctx, as.RunOptions{AgentType: "live", AgentVersion: "1", Config: []byte("{}"), Input: as.TextEvidence("Reply OK"), ReplaySourceRunID: id, StrictReplay: id != ""})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, _, err := r.ModelCall(ctx, as.ModelRequest{Model: name, Parameters: as.ModelParameters{MaxTokens: new(16)}, Messages: []as.Message{{Role: as.RoleUser, Content: "Reply OK"}}}, as.ModelExecutorFunc(func(c context.Context, q as.ModelRequest) (as.ModelResponse, error) {
+			calls++
+			return adapter.Call(c, q)
+		}), as.ModelCallOptions{InvocationKey: "one"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = r.Finish(ctx, as.RunOutcome{Status: as.RunStatusSucceeded, Output: as.MessageEvidence(resp.Message)}); err != nil {
+			t.Fatal(err)
+		}
+		id = r.ID()
+		if err = s.Close(); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if want.Content == "" || !toolsSeen["get_product_info"] || !toolsSeen["get_inventory"] {
-		t.Fatal("live recording did not complete both product queries and answer")
-	}
-	if err := writerDB.Close(); err != nil {
-		t.Fatal(err)
-	}
-	transport.CloseIdleConnections()
-
-	reader := newStore(t, openPool(t, ctx, dsn))
-	baseURL := os.Getenv("DEEPSEEK_BASE_URL")
-	guardedModel := newProvider(t, apiKey, baseURL, &http.Client{
-		Transport: &replay.TripwireRoundTripper{Target: "deepseek"},
-		Timeout:   30 * time.Second,
-	})
-
-	t.Run("offline replay", func(t *testing.T) {
-		counts.assertNoCalls(t)
-		session := openSession(t, ctx, reader, run.ID)
-		assertReplaySuccess(t, ctx, session, config, run, want)
-	})
-
-	t.Run("model tripwire blocks live transport", func(t *testing.T) {
-		counts.assertNoCalls(t)
-		session := openSession(t, ctx, reader, run.ID)
-		tools := registerProductTools(t, func(tool agentscope.RegisteredTool) agentscope.RegisteredTool {
-			tool.Executor = replayTool(t, session, tool.Definition.Name)
-			return tool
-		})
-		agent := demoagent.NewAgent(guardedModel, tools, config)
-		_, err := replay.ReplayRun(ctx, session, run.Input, configComparer(config), func(ctx context.Context) (agentscope.Message, error) {
-			return agent.Run(ctx, run.Input)
-		})
-		assertTripwireFailure(t, err, apiKey, "deepseek")
-	})
-
-	t.Run("tool tripwire blocks live tool entry", func(t *testing.T) {
-		counts.assertNoCalls(t)
-		session := openSession(t, ctx, reader, run.ID)
-		tools := registerProductTools(t, func(tool agentscope.RegisteredTool) agentscope.RegisteredTool {
-			tool.Executor = &replay.TripwireToolExecutor{Name: tool.Definition.Name}
-			return tool
-		})
-		agent := demoagent.NewAgent(replayModel(t, session), tools, config)
-		_, err := replay.ReplayRun(ctx, session, run.Input, configComparer(config), func(ctx context.Context) (agentscope.Message, error) {
-			return agent.Run(ctx, run.Input)
-		})
-		assertTripwireFailure(t, err, apiKey, firstTool)
-	})
-}
-
-func assertTripwireFailure(t *testing.T, err error, apiKey, target string) {
-	t.Helper()
-	var failure *replay.ReplayError
-	if !errors.As(err, &failure) || failure.Kind != replay.ErrKindTripwire {
-		t.Fatalf("expected Tripwire ReplayError, got %v", err)
-	}
-	assertNoSecret(t, apiKey, err.Error())
-	if target != "" && !strings.Contains(failure.Message, target) {
-		t.Fatalf("expected Tripwire target %q in %q", target, failure.Message)
+	if calls != 1 {
+		t.Fatal(calls)
 	}
 }

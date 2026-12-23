@@ -24,10 +24,6 @@ type stream struct {
 	hasArguments map[int]bool
 }
 
-func (a *Adapter) Call(ctx context.Context, req agentscope.ModelRequest) (agentscope.ModelResponse, error) {
-	return a.Generate(ctx, req)
-}
-
 func (a *Adapter) GenerateStream(ctx context.Context, req agentscope.ModelRequest) (agentscope.ModelStream, error) {
 	if ctx == nil || a == nil || a.client == nil || a.client.httpClient == nil {
 		return nil, ErrInvalidResponse

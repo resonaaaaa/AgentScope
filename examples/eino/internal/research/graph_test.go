@@ -12,7 +12,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
@@ -71,7 +71,7 @@ func TestThreeModes(t *testing.T) {
 	})
 	live, err := a.Run(ctx, as.ScopeConfig{Mode: as.ModeLive}, "", Question, nil)
 	must(t, err)
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	result, err := a.Run(ctx, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "", Question, nil)
 	must(t, err)
 	if result.Models != 3 || result.Tools != 4 || !strings.Contains(result.Answer, "25.0%") || live.Answer != result.Answer || p.calls.Load() != 6 || toolCalls.Load() != 8 {
