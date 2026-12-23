@@ -8,12 +8,12 @@ import (
 )
 
 const columns = `SELECT t.id,t.owner_id,t.agent_type,t.agent_version,t.schema_version,t.priority,t.max_attempts,t.timeout_seconds,t.deadline_at,
- t.status,t.version,t.current_attempt_id,t.created_at,t.updated_at,t.started_at,t.finished_at`
+ t.status,t.version,t.fencing_token,t.attempt_count,IFNULL(t.error_code,''),t.current_attempt_id,t.created_at,t.updated_at,t.started_at,t.finished_at`
 const detail = columns + `,COALESCE(t.input,p.input),COALESCE(t.config,p.config) FROM tasks t LEFT JOIN task_payloads p ON t.id=p.task_id WHERE t.owner_id=? AND t.id=?`
 
 func scan(row interface{ Scan(...any) error }, full bool) (d.Task, error) {
 	var v d.Task
-	dest := []any{&v.ID, &v.OwnerID, &v.AgentType, &v.AgentVersion, &v.SchemaVersion, &v.Policy.Priority, &v.Policy.MaxAttempts, &v.Policy.TimeoutSeconds, &v.Policy.Deadline, &v.Status, &v.Version, &v.CurrentAttemptID, &v.CreatedAt, &v.UpdatedAt, &v.StartedAt, &v.FinishedAt}
+	dest := []any{&v.ID, &v.OwnerID, &v.AgentType, &v.AgentVersion, &v.SchemaVersion, &v.Policy.Priority, &v.Policy.MaxAttempts, &v.Policy.TimeoutSeconds, &v.Policy.Deadline, &v.Status, &v.Version, &v.FencingToken, &v.AttemptCount, &v.ErrorCode, &v.CurrentAttemptID, &v.CreatedAt, &v.UpdatedAt, &v.StartedAt, &v.FinishedAt}
 	var input, config []byte
 	if full {
 		dest = append(dest, &input, &config)

@@ -1,6 +1,6 @@
 # AgentScope 文档索引
 
-[M4.1 Runtime 启动与 HTTP API](../runtime/README.md) · 支持任务创建、查询和取消，执行调度将在后续阶段接入。
+[M4.2 Runtime 与 Worker](../runtime/README.md) · 支持任务管理、并发领取、租约续期和故障回收。
 
 [现行架构](architecture/README.md) · [命令指南](guides/README.md) · [实现参考](reference/README.md)
 
