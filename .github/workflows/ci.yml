@@ -145,6 +145,8 @@ jobs:
           grep -q '^--- PASS: TestRuntimeMySQL ' runtime-test.log
           grep -q '^--- PASS: TestSchedulerMySQL ' runtime-test.log
           grep -q '^--- PASS: TestWorkerProcesses ' runtime-test.log
+          grep -q '^--- PASS: TestExecutionMySQL ' runtime-test.log
+          grep -q '^--- PASS: TestCheckpointMySQL ' runtime-test.log
           go test -v -count=1 ./storage/mysql | tee public-test.log
           grep -q '^--- PASS: TestMySQLPublic ' public-test.log
           (cd examples/eino && GOWORK=off go test -v -count=1 -run '^TestMySQLDemo$' ./...) | tee demo-test.log

@@ -43,6 +43,28 @@ func New(service *application.Service, tokens map[string]string) http.Handler {
 	mux.HandleFunc("GET /v1/tasks/{id}", serve(h.get))
 	mux.HandleFunc("POST /v1/tasks/{id}/cancel", serve(h.cancel))
 	mux.HandleFunc("GET /v1/tasks/{id}/attempts", serve(h.attempts))
+	mux.HandleFunc("GET /v1/tasks/{id}/result", serve(func(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+		v, err := service.Result(r.Context(), owner, r.PathValue("id"))
+		return 200, v, err
+	}))
+	mux.HandleFunc("GET /v1/tasks/{id}/checkpoints", serve(func(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+		var after uint64
+		if raw := r.URL.Query().Get("after"); raw != "" {
+			n, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil {
+				return 0, nil, d.ErrInvalidTaskInput
+			}
+			after = n
+		}
+		v, err := service.Checkpoints(r.Context(), owner, r.PathValue("id"), after, limit(r))
+		return 200, map[string]any{"checkpoints": v}, err
+	}))
+	mux.HandleFunc("POST /v1/tasks/{id}/checkpoints/{checkpoint}/select", serve(func(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+		return 204, nil, service.SelectCheckpoint(r.Context(), owner, r.PathValue("id"), r.PathValue("checkpoint"))
+	}))
+	mux.HandleFunc("DELETE /v1/tasks/{id}/checkpoints", serve(func(_ http.ResponseWriter, r *http.Request, owner string) (int, any, error) {
+		return 204, nil, service.ClearCheckpoints(r.Context(), owner, r.PathValue("id"))
+	}))
 	mux.HandleFunc("GET /v1/tasks/{id}/events", serve(h.events))
 	return authenticated(mux, tokens)
 }
@@ -70,6 +92,7 @@ func classify(err error) (int, error) {
 		kind   error
 		status int
 	}{
+		{d.ErrCheckpointNotFound, 404}, {d.ErrCheckpointCorrupt, 409}, {d.ErrEffectCorrupt, 409},
 		{d.ErrWorkerUnavailable, 409}, {d.ErrLeaseLost, 409},
 		{d.ErrTaskNotFound, 404}, {d.ErrInvalidTaskInput, 400}, {d.ErrTaskStateConflict, 409}, {d.ErrIdempotencyConflict, 409}, {d.ErrUnauthorized, 401}, {d.ErrForbidden, 403}, {d.ErrStorageUnavailable, 503},
 	} {

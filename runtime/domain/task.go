@@ -101,18 +101,19 @@ func (t *Task) Transition(next TaskStatus, now time.Time) error {
 }
 
 type Attempt struct {
-	ID           string     `json:"attempt_id"`
-	TaskID       string     `json:"task_id"`
-	WorkerID     *string    `json:"worker_id,omitempty"`
-	RunID        *string    `json:"run_id,omitempty"`
-	Number       int        `json:"attempt_number"`
-	FencingToken uint64     `json:"fencing_token"`
-	Status       string     `json:"status"`
-	CreatedAt    time.Time  `json:"created_at"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-	ErrorCode    *string    `json:"error_code,omitempty"`
-	ErrorMessage *string    `json:"-"`
+	ResumeCheckpointID string     `json:"resume_checkpoint_id,omitempty"`
+	ID                 string     `json:"attempt_id"`
+	TaskID             string     `json:"task_id"`
+	WorkerID           *string    `json:"worker_id,omitempty"`
+	RunID              *string    `json:"run_id,omitempty"`
+	Number             int        `json:"attempt_number"`
+	FencingToken       uint64     `json:"fencing_token"`
+	Status             string     `json:"status"`
+	CreatedAt          time.Time  `json:"created_at"`
+	StartedAt          *time.Time `json:"started_at,omitempty"`
+	FinishedAt         *time.Time `json:"finished_at,omitempty"`
+	ErrorCode          *string    `json:"error_code,omitempty"`
+	ErrorMessage       *string    `json:"error_message,omitempty"`
 }
 
 type TaskEvent struct {

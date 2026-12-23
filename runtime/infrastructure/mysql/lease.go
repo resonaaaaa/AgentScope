@@ -35,11 +35,11 @@ func (t tx) assignment(ctx context.Context, id, attempt, worker string, reaping 
 	a.Task = v
 	a.Attempt = d.Attempt{ID: attempt, TaskID: id, WorkerID: &worker, FencingToken: v.FencingToken}
 	a.Lease = d.Lease{TaskID: id, AttemptID: attempt, WorkerID: worker, FencingToken: v.FencingToken}
-	err = t.QueryRowContext(ctx, `SELECT l.expires_at,l.renewed_at,a.status,a.attempt_number,a.created_at,a.started_at
+	err = t.QueryRowContext(ctx, `SELECT l.expires_at,l.renewed_at,a.status,a.attempt_number,a.created_at,a.started_at,a.run_id,IFNULL(a.resume_checkpoint_id,'')
  FROM task_leases l JOIN task_attempts a ON a.id=l.attempt_id AND a.task_id=l.task_id
  AND a.worker_id=l.worker_id AND a.fencing_token=l.fencing_token
  WHERE l.task_id=? AND l.attempt_id=? AND l.worker_id=? AND l.fencing_token=?
- AND a.status IN ('leased','running') FOR UPDATE`, id, attempt, worker, v.FencingToken).Scan(&a.Lease.ExpiresAt, &a.Lease.RenewedAt, &a.Attempt.Status, &a.Attempt.Number, &a.Attempt.CreatedAt, &a.Attempt.StartedAt)
+ AND a.status IN ('leased','running') FOR UPDATE`, id, attempt, worker, v.FencingToken).Scan(&a.Lease.ExpiresAt, &a.Lease.RenewedAt, &a.Attempt.Status, &a.Attempt.Number, &a.Attempt.CreatedAt, &a.Attempt.StartedAt, &a.Attempt.RunID, &a.Lease.ResumeCheckpointID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, now, d.ErrLeaseLost
 	}
@@ -87,7 +87,14 @@ func (s *Store) Act(ctx context.Context, worker, attempt string, token uint64, a
 			if a.Attempt.Status == "running" {
 				return nil
 			}
-			_, err = t.ExecContext(ctx, "UPDATE task_attempts SET status='running',started_at=? WHERE id=? AND worker_id=? AND fencing_token=?", now, attempt, worker, token)
+			// Pin the recovery source once. A repeated Start must not follow newer saves.
+			err = t.QueryRowContext(ctx, `SELECT COALESCE(selected_checkpoint_id,
+ (SELECT id FROM task_checkpoints WHERE task_id=? ORDER BY sequence DESC LIMIT 1),'')
+ FROM tasks WHERE id=?`, id, id).Scan(&result.ResumeCheckpointID)
+			if err != nil {
+				return storage(err)
+			}
+			_, err = t.ExecContext(ctx, "UPDATE task_attempts SET status='running',started_at=?,resume_checkpoint_id=NULLIF(?,'') WHERE id=? AND worker_id=? AND fencing_token=?", now, result.ResumeCheckpointID, attempt, worker, token)
 			if err != nil {
 				return storage(err)
 			}
@@ -121,7 +128,7 @@ func (s *Store) Act(ctx context.Context, worker, attempt string, token uint64, a
 }
 
 func (t tx) finish(ctx context.Context, a d.Assignment, now time.Time, lost bool) error {
-	v, l := a.Task, a.Lease
+	v := a.Task
 	prev := v.Status
 	status, kind, cause := "failed", "AttemptReleased", "worker_released"
 	if lost {
@@ -133,25 +140,5 @@ func (t tx) finish(ctx context.Context, a d.Assignment, now time.Time, lost bool
 	if code == "task_deadline_exceeded" {
 		cause = code
 	}
-	_, err := t.ExecContext(ctx, "UPDATE task_attempts SET status=?,finished_at=?,error_code=? WHERE id=? AND worker_id=? AND fencing_token=?", status, now, cause, l.AttemptID, l.WorkerID, l.FencingToken)
-	if err != nil {
-		return storage(err)
-	}
-	if err = t.emit(ctx, v, kind, l.AttemptID, cause, now); err != nil {
-		return err
-	}
-	if err = v.Transition(next, now); err != nil {
-		return err
-	}
-	v.ErrorCode = code
-	v.CurrentAttemptID = nil
-	if err = t.Update(ctx, v, prev, v.Version-1); err != nil {
-		return err
-	}
-	_, err = t.ExecContext(ctx, "DELETE FROM task_leases WHERE task_id=? AND attempt_id=? AND fencing_token=?", v.ID, l.AttemptID, l.FencingToken)
-	if err != nil {
-		return storage(err)
-	}
-	event := map[d.TaskStatus]string{d.Cancelled: "TaskCancelled", d.Pending: "TaskRetrying", d.Failed: "TaskFailed"}[next]
-	return t.emit(ctx, v, event, l.AttemptID, code, now)
+	return t.settle(ctx, a, now, attemptOutcome{status: status, kind: kind, reason: cause, next: next, taskError: code})
 }

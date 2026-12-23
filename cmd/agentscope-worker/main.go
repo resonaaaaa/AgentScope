@@ -1,169 +1,119 @@
-// Command agentscope-worker exercises the scheduling protocol without executing agents.
+// Command agentscope-worker runs the local echo agent using SDK recording.
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
-	"strings"
-	"sync"
 	"syscall"
 	"time"
 
-	d "github.com/resonaaaaa/AgentScope/runtime/domain"
+	as "github.com/resonaaaaa/AgentScope/agentscope"
+	"github.com/resonaaaaa/AgentScope/storage/mysql"
+	"github.com/resonaaaaa/AgentScope/worker"
 )
 
-type worker struct {
-	base, token string
-	client      *http.Client
-}
-
 func main() {
-	addr := flag.String("runtime", "http://127.0.0.1:8080", "Runtime base URL")
-	var c d.WorkerCapability
-	flag.StringVar(&c.AgentType, "agent-type", "", "supported agent type")
-	flag.StringVar(&c.AgentVersion, "agent-version", "1", "agent version")
-	flag.StringVar(&c.SchemaVersion, "schema-version", "1", "schema version")
-	n := flag.Int("concurrency", 1, "maximum active leases")
-	flag.Parse()
-	w := worker{strings.TrimRight(*addr, "/") + "/v1/worker/", os.Getenv("AGENTSCOPE_WORKER_TOKEN"), &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	if w.token == "" || c.AgentType == "" {
-		log.Fatal("AGENTSCOPE_WORKER_TOKEN and -agent-type required")
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := w.run(ctx, d.Registration{MaxConcurrency: *n, Capabilities: []d.WorkerCapability{c}}); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func (w worker) post(ctx context.Context, path, key string, body, out any) (int, error) {
-	var buf bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&buf).Encode(body); err != nil {
-			return 0, err
+func run() error {
+	addr := flag.String("runtime", "http://127.0.0.1:8080", "Runtime base URL")
+	n := flag.Int("concurrency", 1, "maximum active executions")
+	grace := flag.Duration("shutdown-grace", 30*time.Second, "time to finish active attempts before cancellation")
+	migrate := flag.Bool("migrate", false, "apply SDK recording migrations and exit")
+	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	dsn := os.Getenv("AGENTSCOPE_RECORDING_DSN")
+	if dsn == "" {
+		return errors.New("AGENTSCOPE_RECORDING_DSN required")
+	}
+	if *migrate {
+		if mysql.MigrateUp(ctx, dsn) != nil {
+			return errors.New("recording migration failed")
 		}
+		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.base+path, &buf)
+	store, err := mysql.Open(ctx, dsn)
 	if err != nil {
-		return 0, err
+		return errors.New("recording database unavailable")
 	}
-	req.Header.Set("Authorization", "Bearer "+w.token)
-	req.Header.Set("Content-Type", "application/json")
-	if key != "" {
-		req.Header.Set("Idempotency-Key", key)
-	}
-	res, err := w.client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode == 204 {
-		return 204, nil
-	}
-	if res.StatusCode != 200 {
-		return res.StatusCode, fmt.Errorf("%s: HTTP %d", path, res.StatusCode)
-	}
-	if out != nil {
-		err = json.NewDecoder(res.Body).Decode(out)
-	}
-	return 200, err
-}
-
-func (w worker) run(ctx context.Context, reg d.Registration) error {
-	if _, err := w.post(ctx, "register", "", reg, nil); err != nil {
+	defer store.Close()
+	registry := new(worker.Registry)
+	key := worker.AgentKey{Type: "echo", Version: "1", SchemaVersion: "1"}
+	if err = registry.Register(key, worker.FactoryFunc(newEcho)); err != nil {
 		return err
 	}
-	slots, cancel := context.WithCancel(ctx)
-	var wg sync.WaitGroup
-	for range reg.MaxConcurrency {
-		wg.Go(func() { w.poll(slots) })
-	}
-	defer func() {
-		cancel()
-		_, err := w.post(context.Background(), "drain", "", nil, nil)
-		if err != nil {
-			log.Print(err)
-		}
-		wg.Wait()
-	}()
-	heartbeat := time.NewTicker(10 * time.Second)
-	defer heartbeat.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-heartbeat.C:
-			var state d.Worker
-			status, err := w.post(ctx, "heartbeat", "", nil, &state)
-			if status >= 400 && status < 500 {
-				return err
-			}
-			if err != nil {
-				log.Print(err)
-				continue
-			}
-			if state.Status == d.Draining {
-				return nil
-			}
-			if state.Status != d.Active {
-				return errors.New("worker unavailable")
-			}
-		}
-	}
+	return worker.Run(ctx, worker.Config{RuntimeURL: *addr, Token: os.Getenv("AGENTSCOPE_WORKER_TOKEN"), Concurrency: *n, ShutdownGrace: *grace, Registry: registry, Recorder: store})
 }
 
-func (w worker) poll(ctx context.Context) {
-	key := d.NewID()
-	for ctx.Err() == nil {
-		var a d.Assignment
-		status, err := w.post(ctx, "claims", key, nil, &a)
-		// Keep the key across ambiguous transport errors, including truncated responses.
-		if err == nil || status == 409 {
-			key = d.NewID()
-		}
-		if err == nil && status == 200 {
-			w.hold(ctx, a.Lease)
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
-		}
-	}
+type echo struct {
+	DelayMS    int  `json:"delay_ms"`
+	Checkpoint bool `json:"checkpoint"`
 }
 
-func (w worker) hold(ctx context.Context, l d.Lease) {
-	path := "attempts/" + l.AttemptID + "/"
-	token := map[string]uint64{"fencing_token": l.FencingToken}
-	defer func() {
-		_, err := w.post(context.Background(), path+"release", "", token, nil)
-		if err != nil {
-			log.Print(err)
-		}
-	}()
-	if _, err := w.post(ctx, path+"start", "", token, nil); err != nil {
-		return
+func newEcho(_ context.Context, config json.RawMessage) (worker.Agent, error) {
+	var a echo
+	if json.Unmarshal(config, &a) != nil || a.DelayMS < 0 || a.DelayMS > 300000 {
+		return nil, &worker.AgentError{Code: "invalid_config", Message: "delay_ms must be between 0 and 300000"}
 	}
-	log.Printf("holding task %s attempt %s", l.TaskID, l.AttemptID)
-	ticker := time.NewTicker(d.LeaseTTL / 3)
-	defer ticker.Stop()
-	for {
+	return a, nil
+}
+
+// Use a deterministic model and tool so the example runs without provider credentials.
+func (a echo) Execute(ctx context.Context, input json.RawMessage, e *worker.Execution) (json.RawMessage, error) {
+	if a.Checkpoint {
+		if cp := e.Checkpoint().Resume(); cp != nil {
+			return cp.State, nil
+		}
+	}
+	args, err := json.Marshal(map[string]json.RawMessage{"input": input})
+	if err != nil {
+		return nil, err
+	}
+	model := as.ModelExecutorFunc(func(context.Context, as.ModelRequest) (as.ModelResponse, error) {
+		call := as.ToolCall{ID: "echo-1", Name: "echo", Arguments: args}
+		return as.ModelResponse{Message: as.Message{Role: as.RoleAssistant, ToolCalls: []as.ToolCall{call}}, FinishReason: as.FinishReasonToolCall}, nil
+	})
+	req := as.ModelRequest{Model: "local-echo", Messages: []as.Message{{Role: as.RoleUser, Content: string(input)}}}
+	resp, ref, err := e.ModelCall(ctx, req, model, as.ModelCallOptions{InvocationKey: "plan"})
+	if err != nil {
+		return nil, err
+	}
+	tool := as.ToolExecutorFunc(func(ctx context.Context, c as.ToolCallRequest) (as.ToolResult, error) {
+		var v struct {
+			Input json.RawMessage `json:"input"`
+		}
+		if err := json.Unmarshal(c.Arguments, &v); err != nil {
+			return as.ToolResult{}, err
+		}
+		if a.Checkpoint {
+			return as.ToolResult{Output: v.Input}, nil
+		}
 		select {
 		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if _, err := w.post(ctx, path+"renew", "", token, nil); err != nil {
-				return
-			}
+			return as.ToolResult{}, ctx.Err()
+		case <-time.After(time.Duration(a.DelayMS) * time.Millisecond):
+		}
+		return as.ToolResult{Output: v.Input}, nil
+	})
+	result, err := e.ExecuteTool(ctx, ref, resp.Message.ToolCalls[0], tool)
+	if err == nil && a.Checkpoint {
+		if _, err = e.Checkpoint().Save(ctx, result.Result.Output); err != nil {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Duration(a.DelayMS) * time.Millisecond):
 		}
 	}
+	return result.Result.Output, err
 }
