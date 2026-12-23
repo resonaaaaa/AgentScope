@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,16 +15,30 @@ import (
 	"time"
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	"github.com/resonaaaaa/AgentScope/runtime/application"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 	api "github.com/resonaaaaa/AgentScope/runtime/transport/http"
 	sdkdb "github.com/resonaaaaa/AgentScope/storage/mysql"
+	"go.opentelemetry.io/otel"
 )
 
 // TestWorkerProcesses drops the first committed claim response, then kills the
 // holder without draining. The second process must wait for actual DB expiry.
 func TestWorkerProcesses(t *testing.T) {
 	db := schedulerDB(t)
+	collector, endpoint := newCollector(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint)
+	t.Setenv("OTEL_SDK_DISABLED", "false")
+	defer telemetry.Configure(t.Context(), "runtime-test")()
+	registration, err := db.ObserveBacklog()
+	must(t, err)
+	defer registration.Unregister()
+	hub := new(application.Hub)
+	dispatch, cancelDispatch := context.WithCancel(t.Context())
+	dispatchDone := make(chan struct{})
+	go func() { defer close(dispatchDone); (&application.Dispatcher{Store: db, Publisher: hub}).Run(dispatch) }()
+	defer func() { cancelDispatch(); <-dispatchDone }()
 	bin := filepath.Join(t.TempDir(), "worker.exe")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../../../cmd/agentscope-worker")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -32,7 +47,7 @@ func TestWorkerProcesses(t *testing.T) {
 	svc := application.New(db)
 	scheduler := application.NewScheduler(db)
 	tokens := map[string]string{"one": d.NewID(), "two": d.NewID()}
-	handler := api.WithWorkers(api.New(svc, map[string]string{"owner": "team"}), scheduler, tokens)
+	handler := api.WithWorkers(api.NewWithHub(svc, map[string]string{"owner": "team"}, hub), scheduler, tokens)
 	for _, tc := range []struct {
 		token, path, body string
 		want              int
@@ -103,8 +118,10 @@ func TestWorkerProcesses(t *testing.T) {
 	must(t, err)
 	defer records.Close()
 	agent := "echo"
-	task, _, e := svc.Create(ctx, "team", "", d.Definition{AgentType: agent, AgentVersion: "1", Input: []byte(`{"done":true}`), Config: []byte(`{"checkpoint":true,"delay_ms":90000}`)})
+	submitted, submission := otel.Tracer("test").Start(ctx, "submit")
+	task, _, e := svc.Create(submitted, "team", "", d.Definition{AgentType: agent, AgentVersion: "1", Input: []byte(`{"done":true}`), Config: []byte(`{"checkpoint":true,"delay_ms":90000}`)})
 	must(t, e)
+	submission.End()
 	procs := map[string]*exec.Cmd{}
 	defer func() {
 		for _, p := range procs {
@@ -114,7 +131,7 @@ func TestWorkerProcesses(t *testing.T) {
 	}()
 	for token, id := range tokens {
 		p := exec.CommandContext(ctx, bin, "-runtime", srv.URL)
-		p.Env = []string{"AGENTSCOPE_WORKER_TOKEN=" + token, "AGENTSCOPE_RECORDING_DSN=" + dsn}
+		p.Env = []string{"OTEL_EXPORTER_OTLP_ENDPOINT=" + endpoint, "AGENTSCOPE_WORKER_TOKEN=" + token, "AGENTSCOPE_RECORDING_DSN=" + dsn}
 		p.Stderr = os.Stderr
 		must(t, p.Start())
 		procs[id] = p
@@ -166,6 +183,7 @@ func TestWorkerProcesses(t *testing.T) {
 	if *b.RunID == *a.RunID || *b.WorkerID == *a.WorkerID || b.FencingToken <= a.FencingToken || b.CreatedAt.Before(a.CreatedAt.Add(d.LeaseTTL)) {
 		t.Fatal("invalid takeover", a, b)
 	}
+	resumedAttempt := b.ID
 	if b.ResumeCheckpointID != points[0].ID {
 		t.Fatal("missing source", b)
 	}
@@ -212,6 +230,19 @@ func TestWorkerProcesses(t *testing.T) {
 			}
 			dropComplete.Store(true)
 			checkExecution(t, srv.URL, svc, records, &completions)
+			var previous string
+			must(t, db.db.QueryRow("SELECT SUBSTRING(traceparent,4,32) FROM task_attempts WHERE id=?", a.ID).Scan(&previous))
+			collector.verify(t, resumedAttempt, previous)
+			// An OTLP outage must not fail SDK recording, result submission, or SSE.
+			collector.reject.Store(true)
+			// Exporters batch asynchronously. Establish the outage before starting work.
+			select {
+			case <-collector.rejected:
+			case <-time.After(10 * time.Second):
+				t.Fatal("no exporter rejection observed")
+			}
+			completions.Store(0)
+			checkExecution(t, srv.URL, svc, records, &completions)
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -226,6 +257,7 @@ func checkExecution(t *testing.T, url string, svc *application.Service, records 
 		r, e := http.NewRequestWithContext(ctx, method, url+"/v1/tasks"+path, strings.NewReader(body))
 		must(t, e)
 		r.Header.Set("Authorization", "Bearer owner")
+		r.Header.Set("traceparent", "00-1234567890abcdef1234567890abcdef-0123456789abcdef-01")
 		res, e := http.DefaultClient.Do(r)
 		must(t, e)
 		defer res.Body.Close()
@@ -250,6 +282,17 @@ func checkExecution(t *testing.T, url string, svc *application.Service, records 
 	must(t, err)
 	if len(a) != 1 || a[0].Status != "succeeded" || a[0].ID != result.AttemptID || a[0].RunID == nil {
 		t.Fatal(a)
+	}
+	streamReq, err := http.NewRequestWithContext(ctx, "GET", url+"/v1/tasks/"+task.ID+"/events/stream", nil)
+	must(t, err)
+	streamReq.Header.Set("Authorization", "Bearer owner")
+	streamRes, err := http.DefaultClient.Do(streamReq)
+	must(t, err)
+	body, err := io.ReadAll(streamRes.Body)
+	streamRes.Body.Close()
+	must(t, err)
+	if !strings.Contains(string(body), "event: TaskSucceeded") {
+		t.Fatal("missing SSE result")
 	}
 	events, err := records.Snapshot(ctx, *a[0].RunID)
 	must(t, err)

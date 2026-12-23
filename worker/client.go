@@ -13,6 +13,7 @@ import (
 	"time"
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 )
 
@@ -58,6 +59,7 @@ func (w worker) post(ctx context.Context, path, key string, body, out any) (int,
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
 	}
+	telemetry.Inject(ctx, req.Header)
 	res, err := w.client.Do(req)
 	if err != nil {
 		return 0, err
@@ -94,6 +96,8 @@ func (w worker) run(ctx context.Context, reg d.Registration) error {
 	if _, err := w.post(ctx, "register", "", reg, nil); err != nil {
 		return err
 	}
+	telemetry.Active(ctx, "worker.active", 1)
+	defer telemetry.Active(ctx, "worker.active", -1)
 	active, stop := context.WithCancel(context.WithoutCancel(ctx))
 	slots, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup

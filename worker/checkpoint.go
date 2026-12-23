@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 )
 
@@ -57,6 +58,9 @@ type recovery struct {
 }
 
 func (c *recovery) call(ctx context.Context, op d.RecoveryAction, v d.RecoveryRequest) (d.RecoveryResponse, error) {
+	ctx, span := telemetry.Tracer().Start(ctx, "agentscope."+string(op))
+	defer span.End()
+	telemetry.Attr(ctx, "checkpoint.id", v.CheckpointID)
 	v.FencingToken = c.token
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -64,6 +68,9 @@ func (c *recovery) call(ctx context.Context, op d.RecoveryAction, v d.RecoveryRe
 		var out d.RecoveryResponse
 		status, err := c.worker.post(ctx, c.path+string(op), "", v, &out)
 		if err == nil && status == 200 {
+			if out.Checkpoint != nil {
+				telemetry.Attr(ctx, "checkpoint.id", out.Checkpoint.ID)
+			}
 			return out, nil
 		}
 		if status >= 400 && status < 500 {

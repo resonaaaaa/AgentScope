@@ -13,6 +13,7 @@ import (
 	"time"
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	"github.com/resonaaaaa/AgentScope/storage/mysql"
 	"github.com/resonaaaaa/AgentScope/worker"
 )
@@ -41,6 +42,7 @@ func run() error {
 		}
 		return nil
 	}
+	defer telemetry.Configure(ctx, "agentscope-worker")()
 	store, err := mysql.Open(ctx, dsn)
 	if err != nil {
 		return errors.New("recording database unavailable")

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 )
 
@@ -94,7 +95,8 @@ func (s *Store) Act(ctx context.Context, worker, attempt string, token uint64, a
 			if err != nil {
 				return storage(err)
 			}
-			_, err = t.ExecContext(ctx, "UPDATE task_attempts SET status='running',started_at=?,resume_checkpoint_id=NULLIF(?,'') WHERE id=? AND worker_id=? AND fencing_token=?", now, result.ResumeCheckpointID, attempt, worker, token)
+			parent, state := telemetry.Fields(ctx, true)
+			_, err = t.ExecContext(ctx, "UPDATE task_attempts SET status='running',traceparent=?,tracestate=?,started_at=?,resume_checkpoint_id=NULLIF(?,'') WHERE id=? AND worker_id=? AND fencing_token=?", parent, state, now, result.ResumeCheckpointID, attempt, worker, token)
 			if err != nil {
 				return storage(err)
 			}

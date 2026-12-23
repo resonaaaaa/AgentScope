@@ -50,6 +50,19 @@ func (s *Store) Recovery(ctx context.Context, worker, id string, action d.Recove
 			out.Checkpoint, err = t.saveCheckpoint(ctx, a, now, v)
 		case d.LoadCheckpoint:
 			out.Checkpoint, err = t.loadCheckpoint(ctx, task, v.CheckpointID)
+			if err == nil && v.CheckpointID != "" && v.CheckpointID == a.Lease.ResumeCheckpointID {
+				res, e := t.ExecContext(ctx, "UPDATE task_attempts SET resumed_at=? WHERE id=? AND resumed_at IS NULL", now, id)
+				if e != nil {
+					return storage(e)
+				}
+				n, e := res.RowsAffected()
+				if e != nil {
+					return storage(e)
+				}
+				if n == 1 {
+					err = t.checkpointEvent(ctx, a, now, "CheckpointResumed", v.CheckpointID)
+				}
+			}
 		case d.RecordEffect, d.LookupEffect:
 			out.Output, err = t.effect(ctx, a, now, v, action)
 		default:
@@ -110,7 +123,19 @@ func (t tx) saveCheckpoint(ctx context.Context, a d.Assignment, now time.Time, v
 	if err != nil {
 		return nil, storage(err)
 	}
-	return &cp, nil
+	return &cp, t.checkpointEvent(ctx, a, now, "CheckpointCreated", cp.ID)
+}
+
+func (t tx) checkpointEvent(ctx context.Context, a d.Assignment, now time.Time, kind, id string) error {
+	payload, err := json.Marshal(map[string]string{"attempt_id": a.Attempt.ID, "checkpoint_id": id})
+	if err != nil {
+		return err
+	}
+	ev := d.TaskEvent{ID: d.NewID(), TaskID: a.Task.ID, Type: kind, Payload: payload, CreatedAt: now}
+	if err = t.Append(ctx, ev); err != nil {
+		return err
+	}
+	return t.Enqueue(ctx, ev)
 }
 
 func (t tx) loadCheckpoint(ctx context.Context, task, id string) (*d.CheckpointSnapshot, error) {

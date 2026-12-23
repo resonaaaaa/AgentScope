@@ -9,7 +9,9 @@ import (
 	"time"
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var (
@@ -17,8 +19,8 @@ var (
 	errTimeout  = errors.New("attempt timeout")
 )
 
-func (w worker) submit(path string, action d.Action, body d.Submission) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+func (w worker) submit(parent context.Context, path string, action d.Action, body d.Submission) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 12*time.Second)
 	defer cancel()
 	for {
 		status, err := w.post(ctx, path+string(action), "", body, nil)
@@ -35,13 +37,29 @@ func (w worker) submit(path string, action d.Action, body d.Submission) error {
 
 func (w worker) execute(parent context.Context, a d.Assignment) {
 	l := a.Lease
+	var links []trace.Link
+	for _, v := range a.Links {
+		if link, ok := telemetry.Link(v.Parent, v.State); ok {
+			links = append(links, link)
+		}
+	}
+	parent, span := telemetry.Tracer().Start(parent, "agentscope.attempt", trace.WithNewRoot(), trace.WithLinks(links...))
+	defer span.End()
+	telemetry.Attr(parent, "task.id", l.TaskID)
+	telemetry.Attr(parent, "attempt.id", l.AttemptID)
+	telemetry.Attr(parent, "worker.id", l.WorkerID)
+	telemetry.Attr(parent, "agent.type", a.Task.AgentType)
+	telemetry.Attr(parent, "agent.version", a.Task.AgentVersion)
+	telemetry.Active(parent, "worker.executing", 1)
+	defer telemetry.Active(parent, "worker.executing", -1)
+	defer telemetry.Duration(parent, "attempt.duration", time.Now())
 	path := "attempts/" + l.AttemptID + "/"
 	v := d.Submission{FencingToken: l.FencingToken}
 	started := time.Now()
 	var lease d.Lease
 	if _, err := w.post(parent, path+"start", "", v, &lease); err != nil {
 		if !errors.Is(err, d.ErrLeaseLost) {
-			w.submit(path, d.Release, v)
+			w.submit(parent, path, d.Release, v)
 		}
 		return
 	}
@@ -82,9 +100,10 @@ func (w worker) execute(parent context.Context, a d.Assignment) {
 	}()
 	// Join renewal before submission so an in-flight response cannot race a terminal write.
 	defer func() { end(); <-done }()
-	scope, err := as.NewScope(as.ScopeConfig{Mode: as.ModeRecord, Recorder: w.recorder})
+	observer := new(telemetry.SDKObserver)
+	scope, err := as.NewScopeWithObserver(as.ScopeConfig{Mode: as.ModeRecord, Recorder: w.recorder}, observer)
 	if err != nil {
-		w.reportFailure(path, v, "recording_unavailable")
+		w.reportFailure(parent, path, v, "recording_unavailable")
 		return
 	}
 	defer scope.Close()
@@ -93,24 +112,25 @@ func (w worker) execute(parent context.Context, a d.Assignment) {
 		metadata[k], _ = json.Marshal(value)
 	}
 	if lease.ResumeCheckpointID != "" {
+		telemetry.Attr(parent, "checkpoint.id", lease.ResumeCheckpointID)
 		metadata["resume_checkpoint_id"], _ = json.Marshal(lease.ResumeCheckpointID)
 	}
 	run, err := scope.StartRun(ctx, as.RunOptions{Metadata: metadata})
 	if err != nil {
-		w.reportFailure(path, v, "recording_unavailable")
+		w.reportFailure(parent, path, v, "recording_unavailable")
 		return
 	}
 	v.RunID = run.ID()
-	if err = w.submit(path, d.BindRun, v); err != nil {
+	if err = w.submit(parent, path, d.BindRun, v); err != nil {
 		run.Finish(ctx, as.RunOutcome{Status: as.RunStatusCancelled})
 		if !errors.Is(err, d.ErrLeaseLost) {
-			w.submit(path, d.Release, d.Submission{FencingToken: l.FencingToken})
+			w.submit(parent, path, d.Release, d.Submission{FencingToken: l.FencingToken})
 		}
 		return
 	}
 	def := a.Task.Definition
 	recovery := &recovery{worker: w, path: path, token: l.FencingToken, source: lease.ResumeCheckpointID, target: AgentKey{def.AgentType, def.AgentVersion, def.SchemaVersion}}
-	result := w.invoke(ctx, def, &Execution{run: run, recovery: recovery})
+	result := w.invoke(observer.Context(ctx), def, &Execution{run: run, recovery: recovery})
 	end()
 	<-done
 	why := context.Cause(ctx)
@@ -130,32 +150,36 @@ func (w worker) execute(parent context.Context, a d.Assignment) {
 		v.Failure = classify(result.err)
 		outcome = as.RunOutcome{Status: as.RunStatusFailed, Error: &as.RunError{Code: v.Failure.Code, Message: v.Failure.Message}}
 	}
+	telemetry.Attr(parent, "attempt.outcome", string(outcome.Status))
+	if outcome.Status != as.RunStatusSucceeded {
+		telemetry.Failed(parent)
+	}
 	finishErr := run.Finish(ctx, outcome)
 	switch why {
 	case d.ErrLeaseLost, errDeadline:
 		return
 	case context.Canceled:
-		w.submit(path, d.Release, d.Submission{FencingToken: l.FencingToken})
+		w.submit(parent, path, d.Release, d.Submission{FencingToken: l.FencingToken})
 		return
 	}
 	if finishErr != nil {
 		log.Printf("attempt %s: SDK run finalization failed", l.AttemptID)
 	}
 	if finishErr != nil && action == d.Complete {
-		w.reportFailure(path, v, "recording_failed")
+		w.reportFailure(parent, path, v, "recording_failed")
 		return
 	}
 	if action == d.Complete {
 		v.Result = result.output
 	}
-	if err = w.submit(path, action, v); err != nil {
+	if err = w.submit(parent, path, action, v); err != nil {
 		log.Printf("attempt %s submission: %v", l.AttemptID, err)
 	}
 }
 
-func (w worker) reportFailure(path string, v d.Submission, code string) {
+func (w worker) reportFailure(parent context.Context, path string, v d.Submission, code string) {
 	v.Failure = &d.Failure{Code: code, Message: "SDK recording failed", Retryable: true}
-	if err := w.submit(path, d.Fail, v); err != nil {
+	if err := w.submit(parent, path, d.Fail, v); err != nil {
 		log.Print(err)
 	}
 }

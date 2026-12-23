@@ -11,6 +11,7 @@ import (
 	driver "github.com/go-sql-driver/mysql"
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/resonaaaaa/AgentScope/internal/dbmigration"
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 	"github.com/resonaaaaa/AgentScope/runtime/ports"
 )
@@ -71,7 +72,10 @@ func storage(err error) error {
 	return errors.Join(d.ErrStorageUnavailable, err)
 }
 
-type tx struct{ *sql.Tx }
+type tx struct {
+	*sql.Tx
+	events *[]string
+}
 
 func (s *Store) WithinTx(ctx context.Context, fn func(ports.Tx) error) error {
 	tr, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -79,10 +83,17 @@ func (s *Store) WithinTx(ctx context.Context, fn func(ports.Tx) error) error {
 		return storage(err)
 	}
 	defer tr.Rollback()
-	if err = fn(tx{tr}); err != nil {
+	var events []string
+	if err = fn(tx{tr, &events}); err != nil {
 		return err
 	}
-	return storage(tr.Commit())
+	if err = tr.Commit(); err != nil {
+		return storage(err)
+	}
+	for _, kind := range events {
+		telemetry.Committed(ctx, kind)
+	}
+	return nil
 }
 
 // The unique key locks an existing row even on the no-op duplicate path.
@@ -113,9 +124,10 @@ func (t tx) Insert(ctx context.Context, v d.Task) error {
 		input = nil
 		config = nil
 	}
+	parent, state := telemetry.Fields(ctx, false)
 	_, err := t.ExecContext(ctx, `INSERT INTO tasks(id,owner_id,agent_type,agent_version,schema_version,input,config,
- priority,max_attempts,timeout_seconds,deadline_at,status,version,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, v.ID, v.OwnerID, v.AgentType, v.AgentVersion, v.SchemaVersion, input, config, v.Policy.Priority, v.Policy.MaxAttempts, v.Policy.TimeoutSeconds, v.Policy.Deadline, v.Status, v.Version, v.CreatedAt, v.UpdatedAt)
+ priority,max_attempts,timeout_seconds,deadline_at,status,version,created_at,updated_at,traceparent,tracestate)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, v.ID, v.OwnerID, v.AgentType, v.AgentVersion, v.SchemaVersion, input, config, v.Policy.Priority, v.Policy.MaxAttempts, v.Policy.TimeoutSeconds, v.Policy.Deadline, v.Status, v.Version, v.CreatedAt, v.UpdatedAt, parent, state)
 	if err == nil && external {
 		_, err = t.ExecContext(ctx, "INSERT INTO task_payloads(task_id,input,config) VALUES(?,?,?)", v.ID, []byte(v.Input), []byte(v.Config))
 	}
@@ -139,6 +151,7 @@ func (t tx) Update(ctx context.Context, v d.Task, prev d.TaskStatus, version uin
 }
 
 func (t tx) Append(ctx context.Context, e d.TaskEvent) error {
+	*t.events = append(*t.events, e.Type)
 	// The task row is exclusively locked for the entire state change.
 	if err := t.QueryRowContext(ctx, "SELECT COALESCE(MAX(sequence),0)+1 FROM task_events WHERE task_id=?", e.TaskID).Scan(&e.Sequence); err != nil {
 		return storage(err)

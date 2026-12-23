@@ -49,10 +49,15 @@ type Lease struct {
 	RenewedAt          time.Time `json:"renewed_at"`
 }
 
+type TraceContext struct {
+	Parent string `json:"traceparent"`
+	State  string `json:"tracestate,omitempty"`
+}
 type Assignment struct {
-	Task    Task    `json:"task"`
-	Attempt Attempt `json:"attempt"`
-	Lease   Lease   `json:"lease"`
+	Links   []TraceContext `json:"links,omitempty"`
+	Task    Task           `json:"task"`
+	Attempt Attempt        `json:"attempt"`
+	Lease   Lease          `json:"lease"`
 }
 
 type Action string

@@ -15,8 +15,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/resonaaaaa/AgentScope/internal/jsonvalue"
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	"github.com/resonaaaaa/AgentScope/runtime/application"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type identityKey struct{}
@@ -25,7 +27,7 @@ type handler struct{ service *application.Service }
 
 type endpoint func(http.ResponseWriter, *http.Request, string) (int, any, error)
 
-func authenticated(mux http.Handler, tokens map[string]string) http.Handler {
+func authenticated(mux *http.ServeMux, tokens map[string]string) http.Handler {
 	identities := make(map[string]string, len(tokens))
 	for token, owner := range tokens {
 		if token != "" && owner != "" {
@@ -36,8 +38,13 @@ func authenticated(mux http.Handler, tokens map[string]string) http.Handler {
 }
 
 func New(service *application.Service, tokens map[string]string) http.Handler {
+	return NewWithHub(service, tokens, new(application.Hub))
+}
+
+func NewWithHub(service *application.Service, tokens map[string]string, hub *application.Hub) http.Handler {
 	h := handler{service}
 	mux := http.NewServeMux()
+	mux.HandleFunc(streamRoute, stream(service, hub))
 	mux.HandleFunc("POST /v1/tasks", serve(h.create))
 	mux.HandleFunc("GET /v1/tasks", serve(h.list))
 	mux.HandleFunc("GET /v1/tasks/{id}", serve(h.get))
@@ -69,8 +76,11 @@ func New(service *application.Service, tokens map[string]string) http.Handler {
 	return authenticated(mux, tokens)
 }
 
-func bearer(mux http.Handler, identities map[string]string) http.Handler {
+func bearer(mux *http.ServeMux, identities map[string]string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, pattern := mux.Handler(r)
+		r, span := telemetry.Server(r, pattern)
+		defer span.End()
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Request-ID", d.NewID())
@@ -79,6 +89,10 @@ func bearer(mux http.Handler, identities map[string]string) http.Handler {
 		if !ok || owner == "" || len(r.Header.Values("Authorization")) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			fail(w, d.ErrUnauthorized)
+			return
+		}
+		if pattern == streamRoute {
+			mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), identityKey{}, owner)))
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
@@ -118,6 +132,7 @@ func serve(fn endpoint) http.HandlerFunc {
 			id = v.ID
 		}
 		if err != nil {
+			telemetry.Failed(r.Context())
 			code, _ = classify(err)
 			fail(w, err)
 		} else {
@@ -126,7 +141,13 @@ func serve(fn endpoint) http.HandlerFunc {
 				json.NewEncoder(w).Encode(data)
 			}
 		}
-		slog.Info("runtime request", "request_id", w.Header().Get("X-Request-ID"), "principal_id", owner, "resource_id", id, "route", r.Pattern, "status", code)
+		if strings.HasPrefix(r.Pattern, "POST /v1/worker/attempts/") {
+			telemetry.Attr(r.Context(), "attempt.id", id)
+		} else {
+			telemetry.Attr(r.Context(), "task.id", id)
+		}
+		sc := trace.SpanContextFromContext(r.Context())
+		slog.Info("runtime request", "trace_id", sc.TraceID().String(), "span_id", sc.SpanID().String(), "request_id", w.Header().Get("X-Request-ID"), "principal_id", owner, "resource_id", id, "route", r.Pattern, "status", code)
 	}
 }
 
