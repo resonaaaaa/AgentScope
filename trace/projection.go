@@ -7,8 +7,9 @@ import (
 	"time"
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
 )
+
+const Version = 3
 
 type Position struct {
 	Sequence uint64
@@ -36,7 +37,6 @@ type Step struct {
 	Arguments, Output             json.RawMessage
 	BusinessError                 *as.ToolError
 	Failure                       *as.EventFailure
-	LegacyError                   *recording.RecordedError
 }
 
 type Trace struct {
@@ -44,44 +44,9 @@ type Trace struct {
 	RunID   string
 	Start   Position
 	End     *Position
-	Legacy  *recording.Run
 	Options *as.RunOptions
 	Outcome *as.RunOutcome
 	Steps   []Step
-}
-
-// FromSnapshot preserves the v1 recording status independently of the run status.
-func FromSnapshot(snapshot recording.Snapshot) (Trace, error) {
-	if err := snapshot.Validate(); err != nil {
-		return Trace{}, err
-	}
-	run := snapshot.Run.Clone()
-	tr := Trace{Version: 1, RunID: run.ID, Legacy: &run}
-	calls := map[string]int{}
-	for _, event := range snapshot.Events {
-		e := event.Clone()
-		pos := Position{Sequence: e.Sequence, At: e.At}
-		switch e.Kind {
-		case recording.EventRunStarted:
-			tr.Start = pos
-		case recording.EventRunFinished:
-			tr.End = &pos
-		case recording.EventModelCallStarted, recording.EventToolCallStarted:
-			kind := "model"
-			if e.Kind == recording.EventToolCallStarted {
-				kind = "tool"
-			}
-			calls[e.CallID] = len(tr.Steps)
-			tr.Steps = append(tr.Steps, Step{Kind: kind, CallID: e.CallID, Start: pos, Request: e.ModelInput, Name: e.ToolName, Arguments: e.ToolInput})
-		case recording.EventModelCallFinished, recording.EventToolCallFinished:
-			s := &tr.Steps[calls[e.CallID]]
-			s.End = &pos
-			s.Response = e.ModelOutput
-			s.Output = e.ToolOutput
-			s.LegacyError = e.Error
-		}
-	}
-	return tr, nil
 }
 
 // FromEvents keeps declaration order, start order and completion order distinct.
@@ -90,7 +55,7 @@ func FromEvents(runID string, events []as.ExecutionEvent) (Trace, error) {
 	if err != nil {
 		return Trace{}, err
 	}
-	tr := Trace{Version: 2, RunID: runID}
+	tr := Trace{Version: Version, RunID: runID}
 	calls := map[string]int{}
 	for _, e := range views {
 		p := Position{Sequence: e.Sequence, At: e.At, EventID: e.EventID}

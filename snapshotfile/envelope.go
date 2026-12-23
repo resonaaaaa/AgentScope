@@ -17,13 +17,13 @@ type Format string
 const (
 	ReplaySnapshot   Format = "agentscope.replay-snapshot"
 	DiagnosticExport Format = "agentscope.diagnostic-export"
-	SchemaVersion           = "1.0.0"
+	SDKSchemaVersion        = "3.0.0"
 )
 
 // MaxFileBytes is the maximum encoded size of a snapshot file, including whitespace.
 const MaxFileBytes = 16 << 20
 
-var ErrInvalidFile = errors.New("invalid snapshot file")
+var ErrInvalidFile = errors.New("invalid snapshot file or unsupported version; re-record with this SDK")
 var ErrCredentials = errors.New("snapshot contains credentials")
 
 // ErrFileTooLarge indicates that a snapshot file exceeds MaxFileBytes.
@@ -46,7 +46,7 @@ type integrity struct {
 // payloadDigest computes a SHA-256 digest of the snapshot payload, including the format and schema version.
 func payloadDigest(format Format, version string, payload []byte) (string, error) {
 	hash := sha256.New()
-	_, _ = hash.Write([]byte("agentscope.snapshot.integrity.v1"))
+	_, _ = hash.Write([]byte("agentscope.snapshot.integrity.v3"))
 	for _, part := range [][]byte{[]byte(format), []byte(version), payload} {
 		if uint64(len(part)) > math.MaxUint32 {
 			return "", errors.New("integrity segment exceeds uint32 length")

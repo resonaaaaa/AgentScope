@@ -2,7 +2,6 @@ package trace
 
 import (
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
 	"math"
 )
 
@@ -23,7 +22,7 @@ type UsageSummary struct {
 }
 
 func (t Trace) Complete() bool {
-	if t.End == nil || t.Legacy != nil && t.Legacy.RecordingStatus != recording.RecordingComplete {
+	if t.End == nil {
 		return false
 	}
 	for _, s := range t.Steps {

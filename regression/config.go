@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/resonaaaaa/AgentScope/evaluate"
+	"github.com/resonaaaaa/AgentScope/analysis/evaluate"
 )
 
 const SchemaVersion = "1.0.0"

@@ -10,7 +10,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 var injected = errors.New("injected failure")
@@ -26,7 +26,7 @@ func TestToolFailureReplay(t *testing.T) {
 		}
 		return nil
 	})
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	record, err := a.Run(t.Context(), as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "", Question, nil)
 	if !errors.Is(err, injected) || !errors.Is(err, context.DeadlineExceeded) || calls.Load() != 4 || p.calls.Load() != 2 {
 		t.Fatal(record, err)
@@ -59,7 +59,7 @@ func TestRecorderStopsGraph(t *testing.T) {
 			p := new(provider)
 			var tools atomic.Int32
 			a := agent(t, p, func(context.Context, string) error { tools.Add(1); return nil })
-			store := new(recording.InMemoryRecorder).SDK()
+			store := memory.New()
 			result, err := a.Run(t.Context(), as.ScopeConfig{Mode: as.ModeRecord, Recorder: reject{tc.kind, store}}, "", Question, nil)
 			if !errors.Is(err, as.ErrRecording) || errors.Is(err, as.ErrScopeHasActiveRuns) || p.calls.Load() != tc.models || tools.Load() != tc.tools || result.Status == as.RunStatusSucceeded {
 				t.Fatal(result, err, p.calls.Load(), tools.Load())
@@ -112,7 +112,7 @@ func TestExecutionFailures(t *testing.T) {
 				}
 				return nil
 			})
-			store := new(recording.InMemoryRecorder).SDK()
+			store := memory.New()
 			var log bytes.Buffer
 			result, err := a.Run(t.Context(), as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "", Question, &log)
 			want := injected
@@ -176,7 +176,7 @@ func TestCancellationDrainsOperations(t *testing.T) {
 				}
 				return nil
 			})
-			store := new(recording.InMemoryRecorder).SDK()
+			store := memory.New()
 			done := make(chan struct{})
 			var result Result
 			var err error
@@ -236,7 +236,7 @@ func TestGraphBounds(t *testing.T) {
 				return Mock{}.Stream(ctx, nil)
 			}}
 			a := agent(t, p, func(context.Context, string) error { return nil })
-			store := new(recording.InMemoryRecorder).SDK()
+			store := memory.New()
 			result, err := a.Run(ctx, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "", Question, nil)
 			if err == nil || errors.Is(err, as.ErrScopeHasActiveRuns) {
 				t.Fatal(err)

@@ -8,7 +8,7 @@ go run ./examples/eino -mode record -file research.json
 go run ./examples/eino -mode replay -source <录制时的RunID> -file research.json
 ```
 
-在仓库根目录运行 `go run ./cmd/agentscope inspect sdk-snapshot research.json --json` 可检查已录制的流帧和工具来源，无需启动 Agent。Record 会打印回放参数。请选择新文件，已有文件不会被覆盖。默认使用固定的 Mock 和内存 Recorder，吞吐量数字是演示数据。Mock 的问题与回答逻辑仅适用于示例场景。
+在仓库根目录运行 `go run ./cmd/agentscope inspect snapshot research.json --json` 可检查已录制的流帧和工具来源，无需启动 Agent。Record 会打印回放参数。请选择新文件，已有文件不会被覆盖。默认使用固定的 Mock 和内存 Recorder，吞吐量数字是演示数据。Mock 的问题与回答逻辑仅适用于示例场景。
 
 | 检查项 | Live | Record | Replay |
 |---|---|---|---|
@@ -19,7 +19,7 @@ go run ./examples/eino -mode replay -source <录制时的RunID> -file research.j
 
 ## 使用真实 Provider 与 MySQL
 
-在进程环境或运行目录的 `.env` 中配置 `DEEPSEEK_API_KEY`，可选 `DEEPSEEK_BASE_URL`。MySQL 模式还需 `AGENTSCOPE_MYSQL_DSN`，数据库应已应用仓库迁移至 003。命令本身不会自动迁移。真实请求会消耗模型额度。
+在进程环境或运行目录的 `.env` 中配置 `DEEPSEEK_API_KEY`，可选 `DEEPSEEK_BASE_URL`。MySQL 模式还需 `AGENTSCOPE_MYSQL_DSN`，数据库应已在空库应用 Recording 的 001_sdk 基线。命令本身不会自动迁移。真实请求会消耗模型额度。
 
 ```sh
 go run ./examples/eino -mode live -model deepseek-flash

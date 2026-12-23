@@ -80,7 +80,7 @@ func ValidateEvent(e ExecutionEvent) error {
 	switch e.Kind {
 	case EventRunStarted:
 		var opts RunOptions
-		if !decode(e.Payload, &opts) || opts.ReplaySourceRunID != "" {
+		if !decode(e.Payload, &opts) || !opts.valid() || opts.ReplaySourceRunID != "" {
 			return ErrReplayIntegrity
 		}
 		for key := range opts.Metadata {

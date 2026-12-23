@@ -11,12 +11,13 @@ import (
 // Timeline omits payloads, identifiers, parameters and free-form errors. All
 // relationships refer to sequence numbers within this source.
 type Timeline struct {
-	Version       int
-	Status        string
-	Complete      bool
-	MissingRunEnd bool
-	Steps         []Call
-	Usage         trace.UsageSummary
+	Version                                                    int
+	ModelCalls, ToolCalls, Pending, Failures, BusinessFailures int
+	Status                                                     string
+	Complete                                                   bool
+	MissingRunEnd                                              bool
+	Steps                                                      []Call
+	Usage                                                      trace.UsageSummary
 }
 
 type Call struct {
@@ -34,11 +35,22 @@ func Describe(t trace.Trace, credentials ...string) Timeline {
 	if t.Outcome != nil {
 		out.Status = string(t.Outcome.Status)
 	}
-	if t.Legacy != nil {
-		out.Status = string(t.Legacy.Status)
-	}
 	starts := map[string]uint64{}
 	for _, s := range t.Steps {
+		if s.Kind == "model" {
+			out.ModelCalls++
+		} else {
+			out.ToolCalls++
+		}
+		if s.End == nil {
+			out.Pending++
+		}
+		if s.Failure != nil {
+			out.Failures++
+		}
+		if s.BusinessError != nil {
+			out.BusinessFailures++
+		}
 		starts[s.CallID] = s.Start.Sequence
 		c := Call{Kind: s.Kind, Start: s.Start.Sequence, Status: "pending", Source: starts[s.SourceModelCallID]}
 		if s.DeclarationIndex != nil {
@@ -58,9 +70,6 @@ func Describe(t trace.Trace, credentials ...string) Timeline {
 		if s.Failure != nil {
 			c.Status = "failed"
 			c.Stage = string(s.Failure.Stage)
-		}
-		if s.LegacyError != nil {
-			c.Status = "failed"
 		}
 		var text strings.Builder
 		for _, f := range s.Frames {

@@ -13,7 +13,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 type streamFunc func(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error)
@@ -78,7 +78,7 @@ func TestStreamGraphRecordReplay(t *testing.T) {
 	must(t, g.AddEdge("chat", compose.END))
 	graph, err := g.Compile(t.Context())
 	must(t, err)
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	scope, run := newRun(t, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "")
 	source := run.ID()
 	input := []*schema.Message{{Role: schema.User, Content: "prompt", Extra: map[string]any{modelOriginKey: "stale"}}}

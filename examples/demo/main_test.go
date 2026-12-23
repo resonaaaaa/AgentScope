@@ -7,17 +7,13 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/internal/demotools"
-	"github.com/resonaaaaa/AgentScope/recording"
-	"github.com/resonaaaaa/AgentScope/replay"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 func TestParseDemoArgs(t *testing.T) {
@@ -228,196 +224,49 @@ func TestLoadDemoConfig(t *testing.T) {
 	}
 }
 
-type stubDemoModel struct {
-	generate func(context.Context, agentscope.ModelRequest) (agentscope.ModelResponse, error)
-}
-
-func (m stubDemoModel) Generate(ctx context.Context, req agentscope.ModelRequest) (agentscope.ModelResponse, error) {
-	return m.generate(ctx, req)
-}
-
-type failingStartRecorder struct{}
-
-func (failingStartRecorder) StartRun(context.Context, recording.Run) error {
-	return errors.New("db unavailable")
-}
-func (failingStartRecorder) Append(context.Context, recording.ExecutionEvent) error { return nil }
-func (failingStartRecorder) FinishRun(context.Context, string, *agentscope.Message, error) error {
-	return nil
-}
-
-func TestRecordDemoOutputsRunIDOnFailure(t *testing.T) {
-	ctx := context.Background()
-	recorder := &recording.InMemoryRecorder{}
-	model := stubDemoModel{generate: func(context.Context, agentscope.ModelRequest) (agentscope.ModelResponse, error) {
-		return agentscope.ModelResponse{}, context.DeadlineExceeded
-	}}
-
-	var out bytes.Buffer
-	err := recordDemo(ctx, recorder, model, demoOptions{mode: modeRecord, input: "查询 P1001"}, defaultDemoModel, &out)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected DeadlineExceeded, got %v", err)
-	}
-	const prefix = "Run ID: "
-	line := strings.TrimSpace(out.String())
-	if !strings.HasPrefix(line, prefix) {
-		t.Fatalf("expected Run ID output on failure, got %q", out.String())
-	}
-	runID := strings.TrimPrefix(line, prefix)
-	if !strings.Contains(err.Error(), runID) {
-		t.Fatalf("expected error %q to contain run ID %q", err.Error(), runID)
-	}
-
-	var replayOut bytes.Buffer
-	if err := runReplay(ctx, recorder, demoOptions{mode: modeReplay, runID: runID}, defaultDemoModel, &replayOut); err != nil {
-		t.Fatalf("failed recorded run should be replayable: %v", err)
-	}
-	if !strings.Contains(replayOut.String(), "Replayed historical failure:") || !strings.Contains(replayOut.String(), "Run ID: "+runID) {
-		t.Fatalf("unexpected replay output for failed run: %q", replayOut.String())
-	}
-
-	var startFailOut bytes.Buffer
-	err = recordDemo(ctx, failingStartRecorder{}, model, demoOptions{mode: modeRecord, input: "查询 P1001"}, defaultDemoModel, &startFailOut)
-	if err == nil || startFailOut.Len() != 0 {
-		t.Fatalf("expected no Run ID output when StartRun fails, out=%q err=%v", startFailOut.String(), err)
-	}
-}
-
-func recordDemoFixture(t *testing.T, recorder *recording.InMemoryRecorder, runID, input string, failModel bool) {
-	t.Helper()
-	step := 0
-	model := stubDemoModel{generate: func(_ context.Context, req agentscope.ModelRequest) (agentscope.ModelResponse, error) {
-		if failModel {
-			return agentscope.ModelResponse{}, context.DeadlineExceeded
-		}
-		step++
-		switch step {
-		case 1:
-			return agentscope.ModelResponse{
-				FinishReason: agentscope.FinishReasonToolCall,
-				Message: agentscope.Message{
-					Role: agentscope.RoleAssistant,
-					ToolCalls: []agentscope.ToolCall{{
-						ID: "call-1", Name: "get_product_info", Arguments: json.RawMessage(`{"product_id":"P1001"}`),
-					}},
-				},
-			}, nil
-		case 2:
-			return agentscope.ModelResponse{
-				FinishReason: agentscope.FinishReasonToolCall,
-				Message: agentscope.Message{
-					Role: agentscope.RoleAssistant,
-					ToolCalls: []agentscope.ToolCall{{
-						ID: "call-2", Name: "get_inventory", Arguments: json.RawMessage(`{"product_id":"P1001"}`),
-					}},
-				},
-			}, nil
-		default:
-			return agentscope.ModelResponse{
-				FinishReason: agentscope.FinishReasonStop,
-				Message:      agentscope.Message{Role: agentscope.RoleAssistant, Content: "P1001 Mechanical Keyboard 79.99 USD 库存 42"},
-			}, nil
-		}
-	}}
-	recordedModel, err := recording.NewRecordingModel(model, recorder, runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	registry := &agentscope.LegacyToolRegistry{}
-	for _, tool := range demotools.ProductTools() {
-		wrapped, err := recording.NewRecordingToolExecutor(tool.Definition.Name, tool.Executor, recorder, runID)
-		if err != nil {
+func TestRoundTrip(t *testing.T) {
+	for _, tool := range []bool{false, true} {
+		store := memory.New()
+		calls := 0
+		model := agentscope.ModelExecutorFunc(func(ctx context.Context, req agentscope.ModelRequest) (agentscope.ModelResponse, error) {
+			calls++
+			m := agentscope.Message{Role: agentscope.RoleAssistant, Content: "done"}
+			reason := agentscope.FinishReasonStop
+			if tool && calls == 1 {
+				m.ToolCalls = []agentscope.ToolCall{{ID: "t", Name: "get_inventory", Arguments: []byte(`{"product_id":"P1001"}`)}}
+				reason = agentscope.FinishReasonToolCall
+			}
+			return agentscope.ModelResponse{Message: m, FinishReason: reason}, nil
+		})
+		var out bytes.Buffer
+		if err := execute(t.Context(), agentscope.ScopeConfig{Mode: agentscope.ModeRecord, Recorder: store}, model, demoOptions{input: "hello"}, "m", &out); err != nil {
 			t.Fatal(err)
 		}
-		tool.Executor = wrapped
-		if err := registry.Register(tool); err != nil {
-			t.Fatal(err)
+		id := strings.Fields(out.String())[2]
+		events, err := store.Snapshot(t.Context(), id)
+		want := 1
+		if tool {
+			want = 2
 		}
-	}
-	agentConfig, _, configJSON, err := buildDemoAgentConfig(defaultDemoModel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := recording.Run{
-		ID: runID, AgentType: demoAgentType, AgentVersion: demoAgentVersion,
-		Input: input, Config: configJSON,
-	}
-	_, err = recording.RecordRun(context.Background(), recorder, run, executeDemoAgent(recordedModel, registry, agentConfig, input))
-	if !failModel && err != nil {
-		t.Fatalf("RecordRun: %v", err)
-	}
-	if failModel && !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected DeadlineExceeded, got %v", err)
+		if err != nil || len(events) != 4*want {
+			t.Fatal(err, len(events))
+		}
+		cfg := agentscope.ScopeConfig{Mode: agentscope.ModeReplay, SnapshotReader: store}
+		out.Reset()
+		if err := execute(t.Context(), cfg, model, demoOptions{runID: id}, "m", &out); err != nil || calls != want || out.String() != "done\n" {
+			t.Fatal(err, calls, out.String())
+		}
+		for _, opt := range []demoOptions{{runID: id, hasInput: true, input: "wrong"}, {runID: id}} {
+			name := "m"
+			if !opt.hasInput {
+				name = "wrong"
+			}
+			if err := execute(t.Context(), cfg, model, opt, name, &out); !errors.Is(err, agentscope.ErrReplayMismatch) {
+				t.Fatal(err)
+			}
+		}
 	}
 }
-
-func TestRunReplay(t *testing.T) {
-	ctx := context.Background()
-	recorder := &recording.InMemoryRecorder{}
-	recordDemoFixture(t, recorder, "run-older", "P1001 的价格是多少？", false)
-	recordDemoFixture(t, recorder, "run-latest", "查询 P1001 完整信息", false)
-	recordDemoFixture(t, recorder, "run-failed", "会超时的请求", true)
-
-	t.Run("replays run using historical input when no input provided", func(t *testing.T) {
-		var out bytes.Buffer
-		err := runReplay(ctx, recorder, demoOptions{mode: modeReplay, runID: "run-latest"}, defaultDemoModel, &out)
-		if err != nil {
-			t.Fatalf("runReplay: %v", err)
-		}
-		if !strings.Contains(out.String(), "P1001 Mechanical Keyboard 79.99 USD 库存 42") || !strings.Contains(out.String(), "Run ID: run-latest") {
-			t.Fatalf("unexpected replay output: %q", out.String())
-		}
-	})
-
-	t.Run("replays specific older run ID without input", func(t *testing.T) {
-		var out bytes.Buffer
-		err := runReplay(ctx, recorder, demoOptions{mode: modeReplay, runID: "run-older"}, defaultDemoModel, &out)
-		if err != nil {
-			t.Fatalf("runReplay: %v", err)
-		}
-		if !strings.Contains(out.String(), "Run ID: run-older") {
-			t.Fatalf("unexpected replay output: %q", out.String())
-		}
-	})
-
-	t.Run("explicit mismatched input reports input mismatch", func(t *testing.T) {
-		var out bytes.Buffer
-		err := runReplay(ctx, recorder, demoOptions{mode: modeReplay, runID: "run-older", input: "different input", hasInput: true}, defaultDemoModel, &out)
-		var replayErr *replay.ReplayError
-		if !errors.As(err, &replayErr) || replayErr.Kind != replay.ErrKindInputMismatch {
-			t.Fatalf("expected input mismatch, got %v", err)
-		}
-	})
-
-	t.Run("mismatched model config reports config mismatch", func(t *testing.T) {
-		var out bytes.Buffer
-		err := runReplay(ctx, recorder, demoOptions{mode: modeReplay, runID: "run-older"}, "other-model", &out)
-		var replayErr *replay.ReplayError
-		if !errors.As(err, &replayErr) || replayErr.Kind != replay.ErrKindConfigMismatch {
-			t.Fatalf("expected config mismatch, got %v", err)
-		}
-	})
-
-	t.Run("replays complete historical failure with diagnostic output", func(t *testing.T) {
-		var out bytes.Buffer
-		err := runReplay(ctx, recorder, demoOptions{mode: modeReplay, runID: "run-failed"}, defaultDemoModel, &out)
-		if err != nil {
-			t.Fatalf("runReplay failed run: %v", err)
-		}
-		if !strings.Contains(out.String(), "Replayed historical failure:") || !strings.Contains(out.String(), "Run ID: run-failed") {
-			t.Fatalf("unexpected failure replay output: %q", out.String())
-		}
-	})
-
-	t.Run("requires run ID", func(t *testing.T) {
-		var out bytes.Buffer
-		err := runReplay(ctx, recorder, demoOptions{mode: modeReplay}, defaultDemoModel, &out)
-		if err == nil || !strings.Contains(err.Error(), "-run-id is required") {
-			t.Fatalf("expected missing run-id error, got %v", err)
-		}
-	})
-}
-
 func TestOpenRecordingDBValidation(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
@@ -459,27 +308,6 @@ func TestOpenRecordingDBValidation(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "secret-pass") {
 		t.Fatalf("database password leaked in error: %v", err)
-	}
-}
-
-func TestNewDemoRunID(t *testing.T) {
-	first, err := newDemoRunID()
-	if err != nil {
-		t.Fatalf("newDemoRunID: %v", err)
-	}
-	second, err := newDemoRunID()
-	if err != nil {
-		t.Fatalf("newDemoRunID: %v", err)
-	}
-	if first == second {
-		t.Fatalf("generated duplicate run ID %q", first)
-	}
-	if !strings.HasPrefix(first, "run-") || len(first) != 36 || strings.TrimSpace(first) != first {
-		t.Fatalf("unexpected run ID format: %q", first)
-	}
-	decoded, err := hex.DecodeString(strings.TrimPrefix(first, "run-"))
-	if err != nil || len(decoded) != 16 {
-		t.Fatalf("run ID hex suffix invalid: %q, err=%v", first, err)
 	}
 }
 

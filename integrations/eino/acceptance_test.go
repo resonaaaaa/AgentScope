@@ -15,7 +15,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 // Three requests deliberately share every invocation key and tool ID.
@@ -209,7 +209,7 @@ func TestAcceptanceSharedGraph(t *testing.T) {
 	must(t, err)
 	p := new(acceptanceProvider)
 	graph := acceptanceGraph(t, p, node)
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	var sources [3]string
 	var orders [3][2]bool
 	for _, mode := range []as.Mode{as.ModeLive, as.ModeRecord, as.ModeReplay} {

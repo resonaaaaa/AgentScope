@@ -9,7 +9,7 @@ import (
 )
 
 func TestIndependentOutcomes(t *testing.T) {
-	tr := trace.Trace{Version: 2, Outcome: &as.RunOutcome{Status: as.RunStatusSucceeded}, End: &trace.Position{Sequence: 8}, Steps: []trace.Step{
+	tr := trace.Trace{Version: trace.Version, Outcome: &as.RunOutcome{Status: as.RunStatusSucceeded}, End: &trace.Position{Sequence: 8}, Steps: []trace.Step{
 		{Kind: "tool", BusinessError: &as.ToolError{Code: "blocked"}, End: &trace.Position{Sequence: 4}},
 		{Kind: "tool", Failure: &as.EventFailure{Stage: as.FailureStageToolExecution}, End: &trace.Position{Sequence: 6}},
 		{Kind: "model", Start: trace.Position{Sequence: 7}},

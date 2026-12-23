@@ -13,12 +13,12 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 func TestRecordReplayGraph(t *testing.T) {
 	ctx := t.Context()
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	calls := new(atomic.Int32)
 	var tripwire atomic.Bool
 	provider := &fakeModel{calls: calls, generate: func(ctx context.Context, messages []*schema.Message, opts ...model.Option) (*schema.Message, error) {

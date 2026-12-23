@@ -10,7 +10,7 @@ import (
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/integrations/eino/examples/internal/sample"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
@@ -20,7 +20,7 @@ func main() {
 	}
 }
 func demo(ctx context.Context) error {
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	id, original, err := sample.Exchange(ctx, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "")
 	if err != nil {
 		return err

@@ -28,6 +28,11 @@ func (r *Run) ExecuteTool(ctx context.Context, ref ModelCallRef, call ToolCall, 
 	r.mu.Unlock()
 	request := ToolCallRequest{call.Name, slices.Clone(call.Arguments)}
 	if !matchesDeclaration(resp, call.ID, request) {
+		if r.options.StrictReplay {
+			r.mu.Lock()
+			r.diverge("tool.declaration")
+			r.mu.Unlock()
+		}
 		r.reject(CallTool, RejectInvalid)
 		return ToolExecutionResult{}, ErrToolCallMismatch
 	}

@@ -3,9 +3,9 @@
 set -euo pipefail
 unset AGENTSCOPE_MYSQL_TEST_DSN AGENTSCOPE_LIVE_E2E AGENTSCOPE_TEST_DEEPSEEK
 export GOWORK=off
-sha256sum -c testdata/compatibility.sha256
+sha256sum -c testdata/fixtures.sha256
 go list -deps ./... > /dev/null
-if go list -deps ./... | grep -E '^github.com/cloudwego/eino|^go.opentelemetry.io/'; then exit 1; fi
+if go list -deps ./agentscope | grep -E '^github.com/cloudwego/eino|^go.opentelemetry.io/'; then exit 1; fi
 for dir in . integrations/eino examples/eino observability/otel examples/otel experiments/eino-spike; do
   echo "checking $dir"
   (

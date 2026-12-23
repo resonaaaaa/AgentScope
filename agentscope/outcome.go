@@ -13,16 +13,21 @@ const (
 )
 
 type RunOutcome struct {
+	Output *Evidence `json:",omitempty"`
 	Status RunStatus
 	Error  *RunError
 }
 
 type RunError struct {
+	Kind    string `json:",omitempty"`
 	Code    string
 	Message string
 }
 
 func (o RunOutcome) valid() bool {
+	if !o.Output.valid() {
+		return false
+	}
 	if o.Error != nil && (strings.TrimSpace(o.Error.Code) == "" || strings.TrimSpace(o.Error.Message) == "") {
 		return false
 	}

@@ -35,6 +35,7 @@ type ModelCallStream struct {
 	result    atomic.Pointer[streamResult]
 	mu        sync.Mutex
 	assembler assembler
+	seen      int
 	closeErr  error
 	stop      func() bool
 }
@@ -145,6 +146,12 @@ func (s *ModelCallStream) terminate(err error, stage FailureStage) error {
 	} else {
 		s.assembler.abort()
 	}
+	if h := s.op.history; h != nil && s.op.run.options.StrictReplay && s.seen < len(h.chunks) {
+		r := s.op.run
+		r.mu.Lock()
+		r.noteMismatch(h.seq, "stream.prefix")
+		r.mu.Unlock()
+	}
 	err = s.op.finishModel(resp, err, stage)
 	if err != nil {
 		resp = ModelResponse{}
@@ -177,6 +184,9 @@ func (s *ModelCallStream) Recv() (Chunk, error) {
 	}
 	if cause := s.op.ctx.Err(); cause != nil {
 		return Chunk{}, s.terminate(cause, FailureStageModelStreamRecv)
+	}
+	if err == nil {
+		s.seen++
 	}
 	if err == io.EOF {
 		return Chunk{}, s.terminate(nil, FailureStageResponseAssembly)

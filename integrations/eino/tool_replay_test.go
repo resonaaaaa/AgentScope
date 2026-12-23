@@ -12,7 +12,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 func TestMixedToolsRecordReplay(t *testing.T) {
@@ -69,7 +69,7 @@ func TestMixedToolsRecordReplay(t *testing.T) {
 	must(t, graph.AddEdge("tools", compose.END))
 	runnable, err := graph.Compile(ctx)
 	must(t, err)
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	scope, run := newRun(t, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "")
 	msg, err := planner.Generate(callContext(ctx, run, "plan"), nil)
 	must(t, err)

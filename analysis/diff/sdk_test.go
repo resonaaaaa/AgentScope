@@ -13,8 +13,8 @@ func TestStableOrigins(t *testing.T) {
 	tool := func(id string, n uint64) trace.Step {
 		return trace.Step{Kind: "tool", SourceModelCallID: id, ToolCallID: "call_1", Name: "f", Origin: as.ToolCallOriginModel, Start: trace.Position{Sequence: n}, End: &trace.Position{Sequence: 15 - n}, Arguments: []byte("{}"), DeclarationIndex: new(int)}
 	}
-	a := trace.Trace{Version: 2, RunID: "same", Steps: []trace.Step{parent("a", "first", 2), parent("b", "second", 3), tool("b", 6), tool("a", 7)}}
-	b := trace.Trace{Version: 2, RunID: "same", Steps: []trace.Step{parent("y", "second", 2), parent("x", "first", 3), tool("x", 6), tool("y", 7)}}
+	a := trace.Trace{Version: trace.Version, RunID: "same", Steps: []trace.Step{parent("a", "first", 2), parent("b", "second", 3), tool("b", 6), tool("a", 7)}}
+	b := trace.Trace{Version: trace.Version, RunID: "same", Steps: []trace.Step{parent("y", "second", 2), parent("x", "first", 3), tool("x", 6), tool("y", 7)}}
 	pairs := Align(a, b)
 	if len(pairs) != 4 || pairs[2].Right != 7 || pairs[3].Right != 6 || !pairs[2].Reordered {
 		t.Fatal(pairs)

@@ -1,6 +1,7 @@
 package agentscope
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -45,4 +46,10 @@ type ExecutionEvent struct {
 	At       time.Time
 	Kind     string
 	Payload  []byte
+}
+
+var ErrRunNotFound = errors.New("run not found")
+
+func SameEvent(a, b ExecutionEvent) bool {
+	return a.EventID == b.EventID && a.RunID == b.RunID && a.CallID == b.CallID && a.Kind == b.Kind && a.At.Equal(b.At) && a.Sequence == b.Sequence && bytes.Equal(a.Payload, b.Payload)
 }

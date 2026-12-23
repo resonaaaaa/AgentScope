@@ -1,47 +1,32 @@
-# M3.4 深化后的依赖边界
-
-2026-12-19。这里说明当前实现，设计与施工顺序见[阶段指导](../design/M3设计草案.md#m34-construction)。本轮的工作树基线为 `4859d4c`。
+# 执行和证据的边界
 
 ```mermaid
 flowchart TD
-    CLI["cmd/agentscope"] --> Analysis["analysis/inspect、diff、evaluate"]
-    Analysis --> T["trace"]
-    Analysis --> Legacy["inspect、diff、evaluate 的 v1 入口"]
-    Legacy --> T
-    T --> R["recording"]
-    T --> A["agentscope"]
-    R --> A
-    F["snapshotfile"] --> R
-    F --> P["internal/protection"]
-    Analysis --> P
-    E["examples/eino"] --> I["integrations/eino"]
-    I --> A
-    E --> S["storage/mysql、memory"]
-    S --> B["internal/storage/mysql 或 recording"]
-    B --> A
+  A["Agent / Eino / Worker"] --> R["Scope → Run"]
+  R --> C["ModelCall / StreamModelCall / ExecuteTool / ExecuteToolDirect"]
+  C --> E["ExecutionEvent"]
+  E --> S["memory / mysql"]
+  S --> H["已校验的历史"]
+  F["原始快照"] --> H
+  H --> I["Replay 调用身份索引"]
+  H --> T["trace.FromEvents"]
+  T --> V["Inspect / Diff / Evaluate / Regression"]
 ```
 
-箭头表示直接或经兼容入口的依赖方向。核心 SDK 不依赖分析、数据库、CLI 或 Eino。读取历史不会创建 Replay Session 消费者，也不会执行 Provider 或工具。
+## 一次调用
 
-## 模块和命令
+Run 同时登记调用身份和活动名额。开始事件提交成功后才访问执行器。收尾写入使用独立限时 Context，失败时也会释放活动名额。Run.Finish 拒绝仍有活动操作的请求，提交终态后从 Scope 注销。Scope 锁、Run 生命周期锁和每个 Run 的事件提交锁独立，执行器不占用提交锁。
 
-| 模块根目录 | 工作区 | 直接使用的本地模块 |
-|---|---|---|
-| 根目录 | 是 | 无 |
-| integrations/eino | 是 | 根模块 |
-| examples/eino | 是 | 根模块、integrations/eino |
-| experiments/eino-spike | 否 | 无，独立验证 Eino 契约 |
+提交锁内分配连续序号。遇到不确定结果，使用同一事件 ID 和序号确认。仍无法确认时，阻止该 Run 继续写入。明确失败不推进序号。历史中缺失 Run 终点或调用终点时，Trace 会标出缺口。
 
-商品示例从 cmd/demo 迁入 [examples/demo](../../examples/demo/)，共享商品逻辑继续放在 internal。完整研究示例从 cmd/eino-demo 迁入 [examples/eino](../../examples/eino/)，Graph 和故障测试随之迁入子模块的 internal/research。原两个命令路径已撤销。集成模块的四个基础示例使用自己的单工具模型，不能导入完整示例的私有代码。
+## 身份与顺序
 
-## 接口边界
+模型用调用键，主动工具用工具键，模型声明的工具用来源调用与声明 ID。SDK 核对工具名和原始参数字节。重放时当前引用映射回历史调用。严格模式按开始事件顺序消费，完成顺序独立。分析层只读取投影，没有权限推进重放状态。
 
-- [事件读取](../../agentscope/event_view.go)与 Replay 共用身份和顺序校验，保留原参数字节、空帧与缺失终点。ReadEvents 返回独立副本。事件视图和 [Trace](../../trace/) 包含未脱敏数据，禁止直接用于用户报告。
-- [保护策略](../../internal/protection/)不依赖仓库其他包。snapshotfile 组装 v1 诊断元数据，继续验证两版文件完整性。脱敏、截断和调用方传入的凭据只影响展示，规则读原始证据。
-- v1 的 Go 类型继续由原包定义，保留反射包路径、方法集和原错误身份。`analysis/inspect`、`analysis/diff`、`analysis/evaluate` 通过别名和函数转发支持旧接口，新的 Describe、Align、CheckBudget 直接使用 trace。错误变量按原值初始化，不能把跨包重新赋值当成同步配置。旧签名和 v1 CLI 输出由兼容测试约束。
-- `storage/memory.New()` 创建独立 SDK 内存存储。`storage/mysql.New(db)` 借用连接池，`Open(ctx, dsn)` 创建并验证自有连接池。两者都应在活动 Run 结束后关闭 Store。重复关闭返回同一结果，借用池由调用方关闭。Scope 不接管注入资源。
-- `storage/mysql.MigrateUp` 显式执行升级，构造 Store 不迁移数据库。SQL 与嵌入声明位于 [storage/mysql/migrations](../../storage/mysql/migrations/)，原 migrations.Files 仍可用。应用回退不得运行 003 down。storage/query 保留 runquery 的类型身份，列表只覆盖 v1。
+## 存储与部署
 
-## 验收和发布
+Recording 迁移使用 recording_schema_migrations，首版脚本为 [001_sdk](../../storage/mysql/migrations/001_sdk.up.sql)。sdk_runs 与 sdk_events 同事务更新。开始和结束时间以 Unix 纳秒保存。运行摘要包含 Agent 类型、版本、状态和完整性。查询按开始时间与 RunID 倒序分页。
 
-参见[测试指南](../testing.md)、[外部消费用例](../../testdata/consumer/consumer_test.go)和[命令指南](../guides/README.md)。工作区、仓库外本地替换和发布版消费是三项独立验证。发布前须在仓库外关闭工作区，创建全新 go.mod，不添加 replace，分别解析核心和 Eino 子模块版本，再复制消费用例执行测试。当前未验证公开发布版。
+在专用空库调用 storage/mysql.MigrateUp。Runtime 仍使用 runtime_schema_migrations 和原迁移链。切换时先停旧 Worker 和 Runtime，确认两个 DSN 与快照目录。共库部署在同一空库执行两套迁移，分库部署同时建立配套的 Runtime 库。冒烟测试覆盖任务提交、结果查询、录制和离线重放。回退时切回对应代码与配套库。禁止混用指向不同录制历史的 Attempt。
+
+Go 工作区含根模块、integrations/eino、observability/otel、examples/eino 和 examples/otel。实验模块 experiments/eino-spike 单独构建。核心 agentscope 包不依赖框架、数据库或遥测实现。

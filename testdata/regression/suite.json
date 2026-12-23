@@ -2,22 +2,66 @@
   "schema_version": "1.0.0",
   "rule_sets": [
     {
-      "id": "run-success",
+      "id": "stock",
       "config": {
         "schema_version": "1.0.0",
-        "rules": [{"id":"status","type":"run.status","expected":"succeeded"}]
+        "rules": [
+          {
+            "id": "lookup",
+            "type": "tool.arguments",
+            "tool": "lookup",
+            "path": "/id",
+            "expected": 1
+          },
+          {
+            "id": "status",
+            "type": "run.status",
+            "expected": "succeeded"
+          },
+          {
+            "id": "stock",
+            "type": "output.json",
+            "path": "/stock",
+            "expected": 42
+          }
+        ]
       }
     },
     {
-      "id": "lookup-input",
+      "id": "limit",
       "config": {
-        "schema_version": "1.0.0",
-        "rules": [{"id":"lookup-id","type":"tool.arguments","tool":"lookup","path":"/id","expected":1}]
+        "max_models": 1
       }
     }
   ],
   "cases": [
-    {"id":"complete-baseline","candidate":{"kind":"snapshot","path":"../diff/diff-baseline.json"},"rule_set":"run-success"},
-    {"id":"candidate-lookup","baseline":{"kind":"snapshot","path":"../diff/diff-baseline.json"},"candidate":{"kind":"snapshot","path":"../diff/diff-candidate.json"},"rule_set":"lookup-input"}
+    {
+      "id": "complete-baseline",
+      "rule_set": "stock",
+      "candidate": {
+        "kind": "snapshot",
+        "path": "../diff/diff-baseline.json"
+      }
+    },
+    {
+      "id": "candidate-lookup",
+      "rule_set": "stock",
+      "candidate": {
+        "kind": "snapshot",
+        "path": "../diff/diff-candidate.json"
+      },
+      "baseline": {
+        "kind": "snapshot",
+        "path": "../diff/diff-baseline.json"
+      }
+    },
+    {
+      "id": "missing-tail",
+      "rule_set": "limit",
+      "candidate": {
+        "kind": "snapshot",
+        "path": "../snapshots/partial.json"
+      }
+    }
   ]
 }

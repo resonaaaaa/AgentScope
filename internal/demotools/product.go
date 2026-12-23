@@ -22,8 +22,13 @@ type demoProduct struct {
 
 type productCatalog map[string]demoProduct
 
+type Tool struct {
+	Definition agentscope.ToolDefinition
+	Executor   agentscope.ToolExecutor
+}
+
 // ProductTools returns fresh definitions and executors for the demo catalog.
-func ProductTools() []agentscope.RegisteredTool {
+func ProductTools() []Tool {
 	products := productCatalog{
 		"P1001": {
 			id: "P1001", name: "Mechanical Keyboard",
@@ -42,7 +47,7 @@ func ProductTools() []agentscope.RegisteredTool {
 		"required": ["product_id"],
 		"additionalProperties": false
 	}`)
-	return []agentscope.RegisteredTool{
+	return []Tool{
 		{
 			Definition: agentscope.ToolDefinition{
 				Name:        "get_product_info",
@@ -66,7 +71,11 @@ type productInfoTool struct {
 	products productCatalog
 }
 
-func (t productInfoTool) Execute(ctx context.Context, arguments json.RawMessage) (json.RawMessage, error) {
+func (t productInfoTool) Execute(ctx context.Context, c agentscope.ToolCallRequest) (agentscope.ToolResult, error) {
+	out, err := t.lookup(ctx, c.Arguments)
+	return agentscope.ToolResult{Output: out}, err
+}
+func (t productInfoTool) lookup(ctx context.Context, arguments json.RawMessage) (json.RawMessage, error) {
 	product, err := findProduct(ctx, arguments, t.products)
 	if err != nil {
 		return nil, err
@@ -88,7 +97,11 @@ type inventoryTool struct {
 	products productCatalog
 }
 
-func (t inventoryTool) Execute(ctx context.Context, arguments json.RawMessage) (json.RawMessage, error) {
+func (t inventoryTool) Execute(ctx context.Context, c agentscope.ToolCallRequest) (agentscope.ToolResult, error) {
+	out, err := t.lookup(ctx, c.Arguments)
+	return agentscope.ToolResult{Output: out}, err
+}
+func (t inventoryTool) lookup(ctx context.Context, arguments json.RawMessage) (json.RawMessage, error) {
 	product, err := findProduct(ctx, arguments, t.products)
 	if err != nil {
 		return nil, err

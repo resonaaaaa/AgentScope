@@ -23,25 +23,21 @@ jobs:
         run: |
           cli="$RUNNER_TEMP/agentscope-cli"
           go build -o "$cli" ./cmd/agentscope
-          "$cli" inspect snapshot testdata/snapshots/snapshot-v1.json
+          "$cli" inspect snapshot testdata/snapshots/sync.json
           "$cli" diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json --json
           "$cli" eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-pass.json
           status=0
           "$cli" eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-fail.json --json > "$RUNNER_TEMP/eval.json" || status=$?
           test "$status" -eq 1
           grep -q 'insufficient_evidence' "$RUNNER_TEMP/eval.json"
-          "$cli" inspect sdk-snapshot testdata/snapshots/v2-failed.json --json
-          "$cli" diff sdk-snapshot testdata/snapshots/v2-sync.json sdk-snapshot testdata/snapshots/v2-sync.json --json
-          "$cli" eval sdk-snapshot testdata/snapshots/v2-sync.json --rules testdata/evaluate/sdk-budget.json
+          "$cli" inspect snapshot testdata/snapshots/failed.json --json
+          "$cli" diff snapshot testdata/snapshots/sync.json snapshot testdata/snapshots/sync.json --json
+          "$cli" eval snapshot testdata/snapshots/sync.json --rules testdata/evaluate/sdk-budget.json
           cd "$RUNNER_TEMP"
-          status=0
-          "$cli" test --trace-suite "$GITHUB_WORKSPACE/testdata/regression/trace-suite.json" --json > trace-suite.json || status=$?
-          test "$status" -eq 1
-          jq -e '[.[].Status] == ["passed","failed","insufficient_evidence"]' trace-suite.json
           status=0
           "$cli" test --suite "$GITHUB_WORKSPACE/testdata/regression/suite.json" --json > suite.json || status=$?
           test "$status" -eq 1
-          jq -e '[.cases[] | [.id, .status]] == [["complete-baseline","passed"],["candidate-lookup","failed"]]' suite.json
+          jq -e '[.cases[] | [.id, .status]] == [["complete-baseline","passed"],["candidate-lookup","failed"],["missing-tail","insufficient_evidence"]]' suite.json
       - name: Build and test Eino independently
         working-directory: integrations/eino
         env:
@@ -70,6 +66,7 @@ jobs:
           go test -race -count=1 -timeout 240s ./...
       - name: Verify external source and candidate consumers
         run: |
+          sha256sum -c testdata/fixtures.sha256
           bash testdata/consumer/verify.sh
           bash testdata/consumer/cli.sh
       - name: Verify module interoperability
@@ -132,11 +129,8 @@ jobs:
           AGENTSCOPE_MYSQL_TEST_DSN: agentscope_test:local-test-password@tcp(127.0.0.1:3306)/agentscope_integration
         run: |
           test -n "$AGENTSCOPE_MYSQL_TEST_DSN"
-          go test -v -count=1 ./internal/storage/mysql | tee mysql-test.log
-          grep -q '^--- PASS: TestMySQLRecorder ' mysql-test.log
-          go test -v -count=1 ./test/integration -run '^TestMySQL(RecordReplay|ListRuns)$' | tee replay-test.log
-          grep -q '^--- PASS: TestMySQLRecordReplay ' replay-test.log
-          grep -q '^--- PASS: TestMySQLListRuns ' replay-test.log
+          go test -race -v -count=1 ./storage/mysql -run '^TestQuery$' | tee query-test.log
+          grep -q '^--- PASS: TestQuery ' query-test.log
           go test -v -count=1 ./cmd/agentscope -run '^TestMySQLCLI$' | tee cli-test.log
           grep -q '^--- PASS: TestMySQLCLI ' cli-test.log
           go test -v -count=1 ./examples/custom-agent -run '^TestMySQLSameHistory$' | tee same-history.log

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/resonaaaaa/AgentScope/diff"
-	"github.com/resonaaaaa/AgentScope/evaluate"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/agentscope"
+	"github.com/resonaaaaa/AgentScope/analysis/diff"
+	"github.com/resonaaaaa/AgentScope/analysis/evaluate"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
@@ -43,10 +43,10 @@ func TestBaselineErrorsPreserveCandidateEvidence(t *testing.T) {
 	}{
 		{"canceled", context.Canceled},
 		{"timeout", context.DeadlineExceeded},
-		{"run_not_found", recording.ErrRunNotFound},
+		{"run_not_found", agentscope.ErrRunNotFound},
 		{"invalid_file", snapshotfile.ErrInvalidFile},
 		{"invalid_file", snapshotfile.ErrFileTooLarge},
-		{"invalid_trace", recording.ErrInvalidRecording},
+		{"invalid_trace", agentscope.ErrReplayIntegrity},
 		{"invalid_trace", diff.ErrInvalidTrace},
 		{"diff_limit", diff.ErrTooLarge},
 		{"read", errors.New("unavailable")},

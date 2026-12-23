@@ -11,7 +11,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 // All eight executions must overlap, including the two calls from each
@@ -50,7 +50,7 @@ func TestParallelToolOrigins(t *testing.T) {
 		return schema.StreamReaderFromArray(frames()), nil
 	}), Config{Model: "stream"})
 	must(t, err)
-	scope, err := as.NewScope(as.ScopeConfig{Mode: as.ModeRecord, Recorder: new(recording.InMemoryRecorder).SDK()})
+	scope, err := as.NewScope(as.ScopeConfig{Mode: as.ModeRecord, Recorder: memory.New()})
 	must(t, err)
 	var jobs []invocation
 	var runs []*as.Run

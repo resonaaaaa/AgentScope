@@ -9,62 +9,35 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/resonaaaaa/AgentScope/recording"
-	"github.com/resonaaaaa/AgentScope/snapshotfile"
 )
 
-func TestInspectSnapshotWithoutDatabase(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	t.Setenv(dsnKey, "")
-	t.Setenv("DEEPSEEK_API_KEY", "fixture-private-key")
-	recorder := &recording.InMemoryRecorder{}
-	ctx := t.Context()
-	if err := recorder.StartRun(ctx, recording.Run{ID: "pending-run", AgentType: "demo", AgentVersion: "v1",
-		Input: "credential fixture-private-key"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := recorder.Append(ctx, recording.ExecutionEvent{RunID: "pending-run", Kind: recording.EventToolCallStarted, CallID: "pending", ToolName: "lookup", ToolInput: []byte("{}")}); err != nil {
-		t.Fatal(err)
-	}
-	snapshot, err := recorder.Snapshot(ctx, "pending-run")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "snapshot.json")
-	if err := atomicWrite(path, func(w io.Writer) error {
-		return snapshotfile.WriteDiagnosticExport(w, snapshot, snapshotfile.DiagnosticOptions{Credentials: []string{"fixture-private-key"}})
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, tt := range []struct {
-		flags []string
-		want  string
-	}{{nil, "Step 2..- tool pending"}, {[]string{"--json"}, `"status":"pending"`}} {
-		var out, errOut bytes.Buffer
-		code := run(ctx, append([]string{"inspect", "snapshot", path}, tt.flags...), &out, &errOut)
-		if code != 0 || !strings.Contains(out.String(), tt.want) || strings.Contains(out.String(), "fixture-private-key") {
-			t.Fatalf("inspect exit=%d, stderr=%q", code, errOut.String())
-		}
-	}
-	for _, tt := range []struct {
-		args []string
+func TestOfflineCLIContract(t *testing.T) {
+	base := "../../testdata/"
+	for _, tc := range []struct {
 		code int
+		cmd  string
 	}{
-		{[]string{"inspect", "snapshot", "missing.json"}, 3},
-		{[]string{"inspect", "unknown", path}, 2},
-		{[]string{"runs", "--limit=0"}, 2},
-		{[]string{"runs"}, 2},
-		{[]string{"export", "run", "pending-run"}, 2},
+		{0, "inspect snapshot snapshots/sync.json --json"},
+		{0, "inspect snapshot snapshots/diagnostic.json"},
+		{3, "eval snapshot snapshots/diagnostic.json --rules evaluate/sdk-budget.json"},
+		{2, "inspect sdk-snapshot snapshots/sync.json"},
+		{0, "eval snapshot diff/diff-baseline.json --rules evaluate/eval-rules-pass.json"},
+		{1, "eval snapshot diff/diff-baseline.json --rules evaluate/eval-rules-fail.json"},
+		{1, "test --suite regression/suite.json"},
+		{0, "diff snapshot diff/diff-baseline.json snapshot diff/diff-candidate.json"},
 	} {
-		if got := run(ctx, tt.args, io.Discard, io.Discard); got != tt.code {
-			t.Errorf("%v exit=%d, want %d", tt.args, got, tt.code)
+		args := strings.Fields(tc.cmd)
+		for i, v := range args {
+			if strings.HasSuffix(v, ".json") {
+				args[i] = base + v
+			}
+		}
+		var b bytes.Buffer
+		if got := run(t.Context(), args, &b, &b); got != tc.code || strings.Contains(b.String(), "local answer") {
+			t.Errorf("%v: %d %s", args, got, b.String())
 		}
 	}
 }
-
 func TestAtomicExportKeepsOldFileOnFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "snapshot.json")

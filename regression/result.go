@@ -3,17 +3,17 @@ package regression
 import (
 	"encoding/json"
 
-	"github.com/resonaaaaa/AgentScope/diff"
-	"github.com/resonaaaaa/AgentScope/evaluate"
-	"github.com/resonaaaaa/AgentScope/replay"
+	"github.com/resonaaaaa/AgentScope/analysis/diff"
+	"github.com/resonaaaaa/AgentScope/analysis/evaluate"
 )
 
 type Status string
 
 const (
-	Passed Status = "passed"
-	Failed Status = "failed"
-	Error  Status = "error"
+	Passed       Status = "passed"
+	Failed       Status = "failed"
+	Insufficient Status = "insufficient_evidence"
+	Error        Status = "error"
 )
 
 type CaseError struct {
@@ -24,13 +24,11 @@ type CaseError struct {
 
 // ReplayReport records strict replay and its first deviation, when present.
 type ReplayReport struct {
-	Passed   bool                   `json:"passed"`
-	Kind     replay.ReplayErrorKind `json:"kind,omitempty"`
-	RunID    string                 `json:"run_id,omitempty"`
-	Sequence uint64                 `json:"sequence,omitempty"`
-	Field    string                 `json:"field,omitempty"`
-	Expected string                 `json:"expected,omitempty"`
-	Actual   string                 `json:"actual,omitempty"`
+	Passed   bool   `json:"passed"`
+	Kind     string `json:"kind,omitempty"`
+	RunID    string `json:"run_id,omitempty"`
+	Sequence uint64 `json:"sequence,omitempty"`
+	Field    string `json:"field,omitempty"`
 }
 
 type Comparison struct {
@@ -68,7 +66,7 @@ func (r SuiteResult) Counts() Counts {
 		switch c.Status {
 		case Passed:
 			counts.Passed++
-		case Failed:
+		case Failed, Insufficient:
 			counts.Failed++
 		default:
 			counts.Errors++

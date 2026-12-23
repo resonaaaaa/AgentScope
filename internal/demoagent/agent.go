@@ -2,7 +2,7 @@ package demoagent
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"time"
@@ -26,16 +26,15 @@ var (
 	ErrMultipleToolCalls       = errors.New("model requested multiple tool calls; only one is supported")
 	ErrNoToolRegistry          = errors.New("agent has no tool registry")
 	ErrToolExecution           = errors.New("execute tool")
-	ErrMissingToolCallID       = errors.New("tool call has no ID")
-	ErrInvalidToolResult       = errors.New("tool returned invalid JSON")
 	ErrModelMaxLength          = errors.New("model stopped because it reached max length")
 	ErrUnsupportedFinishReason = errors.New("unsupported finish reason")
 )
 
 // Agent runs a model and its registered tools.
 type Agent struct {
-	model    agentscope.Model
-	registry *agentscope.LegacyToolRegistry
+	run      *agentscope.Run
+	model    agentscope.ModelExecutor
+	registry *agentscope.ToolRegistry
 	config   AgentConfig
 }
 
@@ -48,8 +47,8 @@ type AgentConfig struct {
 	SystemPrompt string
 }
 
-func NewAgent(model agentscope.Model, registry *agentscope.LegacyToolRegistry, config AgentConfig) *Agent {
-	return &Agent{
+func NewAgent(run *agentscope.Run, model agentscope.ModelExecutor, registry *agentscope.ToolRegistry, config AgentConfig) *Agent {
+	return &Agent{run: run,
 		model:    model,
 		registry: registry,
 		config:   config,
@@ -58,7 +57,7 @@ func NewAgent(model agentscope.Model, registry *agentscope.LegacyToolRegistry, c
 
 // Run sends input to the model and executes tool calls until it returns an answer.
 func (a *Agent) Run(ctx context.Context, input string) (agentscope.Message, error) {
-	if a == nil || a.model == nil {
+	if a == nil || a.run == nil || (a.model == nil && a.run.Mode() != agentscope.ModeReplay) {
 		return agentscope.Message{}, ErrNoModel
 	}
 	if ctx == nil {
@@ -97,12 +96,12 @@ func (a *Agent) Run(ctx context.Context, input string) (agentscope.Message, erro
 		if a.registry != nil {
 			definitions = a.registry.Definitions()
 		}
-		response, err := a.model.Generate(ctx, agentscope.ModelRequest{
+		response, ref, err := a.run.ModelCall(ctx, agentscope.ModelRequest{
 			Model:      a.config.ModelName,
 			Messages:   messages,
 			Tools:      definitions,
 			Parameters: a.config.Parameters,
-		})
+		}, a.model, agentscope.ModelCallOptions{InvocationKey: agentscope.ModelInvocationKey(fmt.Sprintf("main/round-%d", callCnt))})
 		if err != nil {
 			return agentscope.Message{}, fmt.Errorf("%w: %w", ErrModelGeneration, err)
 		}
@@ -141,22 +140,19 @@ func (a *Agent) Run(ctx context.Context, input string) (agentscope.Message, erro
 				if err := ctx.Err(); err != nil {
 					return agentscope.Message{}, err
 				}
-				if call.ID == "" {
-					return agentscope.Message{}, ErrMissingToolCallID
-				}
 
-				result, err := a.registry.Execute(ctx, call.Name, call.Arguments)
+				result, err := a.run.ExecuteTool(ctx, ref, call, a.registry)
 				if err != nil {
 					return agentscope.Message{}, fmt.Errorf("%w %q: %w", ErrToolExecution, call.Name, err)
 				}
 
-				if !json.Valid(result) {
-					return agentscope.Message{}, fmt.Errorf("%w: tool %q", ErrInvalidToolResult, call.Name)
+				if failure := result.Result.Error; failure != nil {
+					return agentscope.Message{}, fmt.Errorf("%w: %s: %s", ErrToolExecution, failure.Code, failure.Message)
 				}
 				messages = append(messages, agentscope.Message{
 					Role:       agentscope.RoleTool,
 					ToolCallID: call.ID,
-					Content:    string(result),
+					Content:    string(result.Result.Output),
 				})
 			}
 		case agentscope.FinishReasonLength:

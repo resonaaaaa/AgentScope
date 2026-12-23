@@ -1,24 +1,18 @@
-# 离线样本
+# 可复现的 SDK 样本
 
-以下命令从仓库根目录运行。示例将程序命名为 `agentscope-cli.exe`，避免与源码目录 `agentscope/` 同名。Linux 和 macOS 也可以直接运行这个文件。使用编译后的程序可取得原始退出码。
+在仓库根目录运行 `go run ./testdata/generate`。生成器使用真实 SDK、内存 Store 和本地模型与工具，在导出前固定 RunID、事件 ID、调用引用和时间。输出会覆盖下列快照和差异样本。规则与套件是手写的验收输入。运行 `sha256sum -c testdata/fixtures.sha256` 核对当前基线。
 
-```sh
-go build -o agentscope-cli.exe ./cmd/agentscope
-./agentscope-cli.exe inspect snapshot testdata/snapshots/snapshot-v1.json
-./agentscope-cli.exe diff snapshot testdata/diff/diff-baseline.json snapshot testdata/diff/diff-candidate.json --json
-./agentscope-cli.exe eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-pass.json
-./agentscope-cli.exe eval snapshot testdata/diff/diff-baseline.json --rules testdata/evaluate/eval-rules-fail.json --json
-./agentscope-cli.exe test --suite testdata/regression/suite.json --json
-```
+| 文件 | 验收目的 |
+| --- | --- |
+| snapshots/sync.json | 同步声明工具和主动工具各一次。最终业务输出含 stock，确认 30 Token |
+| snapshots/interleaved.json | 两条流各四帧，交错四次工具调用。第二条流先完成 |
+| snapshots/failed.json | 三帧后接收失败，保存前缀和失败分类 |
+| snapshots/partial.json | 截取运行前五个事件，缺少调用和 Run 终点。上限未超时仍缺证据 |
+| snapshots/diagnostic.json | 从 sync 导出的结构摘要。只允许 inspect |
+| diff/diff-baseline.json、diff/diff-candidate.json | lookup 参数 id 从 1 变成 2，业务输出 stock 从 42 变成 41。缺少最终 Usage |
+| evaluate/eval-rules-pass.json | 在差异基线上通过 |
+| evaluate/eval-rules-fail.json | 基线调用了禁止工具，Token 预算证据不足 |
+| evaluate/sdk-budget.json | sync 在三项上限内 |
+| regression/suite.json | 依次通过、违规、证据不足。退出码为 1 |
 
-| 输入 | 预期行为 | 退出码 |
-|---|---|---|
-| [v1 快照](snapshots/snapshot-v1.json) | Inspect 输出轨迹 | 0 |
-| [基线](diff/diff-baseline.json)与[候选](diff/diff-candidate.json) | Diff 成功生成报告，有差异也算比较成功 | 0 |
-| [通过规则](evaluate/eval-rules-pass.json) | 基线通过全部规则 | 0 |
-| [失败规则](evaluate/eval-rules-fail.json) | 用量证据不足，报告包含 `insufficient_evidence` | 1 |
-| [回归套件](regression/suite.json) | 首个用例通过，候选的工具参数断言失败 | 1 |
-
-Suite 中的 `../diff/diff-baseline.json` 和 `../diff/diff-candidate.json` 相对 Suite 所在目录解析。从其他工作目录调用时可传入 Suite 的绝对路径。另有独立的 [M2.4 库存回放样本](regression/replay-stock.json)，该 Suite 未引用它。
-
-保留历史快照的原始字节和摘要。snapshots 目录固定了 v1 诊断和 v2 同步、交错、流失败与残缺文件。校验见 [SHA-256 清单](compatibility.sha256)，新旧混合回归见 [trace-suite](regression/trace-suite.json)。需要新 v2 样本时，按 [Eino 录制说明](../integrations/eino/docs/record-replay.md) 用本地模型生成临时快照。不要将含凭据或真实业务内容的文件提交到样本目录。
+[CLI 使用示例](../docs/guides/) · [独立模块验收](../docs/testing.md)

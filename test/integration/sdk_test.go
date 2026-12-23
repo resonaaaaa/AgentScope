@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	as "github.com/resonaaaaa/AgentScope/agentscope"
-	"github.com/resonaaaaa/AgentScope/recording"
 	"github.com/resonaaaaa/AgentScope/snapshotfile"
+	"github.com/resonaaaaa/AgentScope/storage/memory"
 )
 
 type sdkStream struct {
@@ -104,7 +104,7 @@ func TestSDKAgent(t *testing.T) {
 		}
 		finishSDK(t, s, r)
 	}
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	s, r := sdkRun(t, as.ScopeConfig{Mode: as.ModeLive, ToolRegistry: registry}, "")
 	agent(s, r)
 	s, r = sdkRun(t, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store, ToolRegistry: registry}, "")
@@ -124,7 +124,7 @@ func TestSDKAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = snapshotfile.LoadSDKSnapshot(ctx, bytes.NewReader(bytes.Replace(buf.Bytes(), []byte("2.0.0"), []byte("1.0.0"), 1))); err == nil {
+	if _, err = snapshotfile.LoadSDKSnapshot(ctx, bytes.NewReader(bytes.Replace(buf.Bytes(), []byte(snapshotfile.SDKSchemaVersion), []byte("2.0.0"), 1))); err == nil {
 		t.Fatal("wrong version accepted")
 	}
 	agent(sdkRun(t, as.ScopeConfig{Mode: as.ModeReplay, SnapshotReader: snapshot, ToolRegistry: registry}, r.ID()))
@@ -135,7 +135,7 @@ func TestSDKAgent(t *testing.T) {
 
 func TestSDKInterleaved(t *testing.T) {
 	ctx := t.Context()
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	s, r := sdkRun(t, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "")
 	id := r.ID()
 	reason := as.FinishReasonStop
@@ -231,7 +231,7 @@ func TestSDKInterleaved(t *testing.T) {
 
 func TestSDKInterruptedStreamExport(t *testing.T) {
 	ctx := t.Context()
-	store := new(recording.InMemoryRecorder).SDK()
+	store := memory.New()
 	s, r := sdkRun(t, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "")
 	disconnected := errors.New("provider disconnected")
 	stream, _, err := r.StreamModelCall(ctx, as.ModelRequest{}, as.StreamingModelFunc(func(context.Context, as.ModelRequest) (as.ModelStream, error) {
@@ -282,7 +282,7 @@ func TestSDKStreamFailureReplay(t *testing.T) {
 		{"closed", nil, io.EOF, as.ErrModelStreamClosed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := new(recording.InMemoryRecorder).SDK()
+			store := memory.New()
 			s, r := sdkRun(t, as.ScopeConfig{Mode: as.ModeRecord, Recorder: store}, "")
 			id := r.ID()
 			for _, mode := range []as.Mode{as.ModeRecord, as.ModeReplay} {

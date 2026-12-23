@@ -219,7 +219,7 @@ func (a *agent) execute(ctx context.Context, cfg as.ScopeConfig, source string) 
 		return "", err
 	}
 	defer func() { err = errors.Join(err, a.scope.Close()) }()
-	a.run, err = a.scope.StartRun(ctx, as.RunOptions{ReplaySourceRunID: source})
+	a.run, err = a.scope.StartRun(ctx, as.RunOptions{ReplaySourceRunID: source, Input: as.TextEvidence("calculate"), Config: []byte("{}"), AgentType: "calculator", AgentVersion: "1"})
 	if err != nil {
 		return "", err
 	}
@@ -231,9 +231,9 @@ func (a *agent) execute(ctx context.Context, cfg as.ScopeConfig, source string) 
 	if execErr == nil && answer != want {
 		execErr = errors.New("unexpected answer")
 	}
-	outcome := as.RunOutcome{Status: as.RunStatusSucceeded}
+	outcome := as.RunOutcome{Status: as.RunStatusSucceeded, Output: as.TextEvidence(answer)}
 	if execErr != nil {
-		outcome = as.RunOutcome{Status: as.RunStatusFailed, Error: &as.RunError{Code: "agent", Message: "execution failed"}}
+		outcome = as.RunOutcome{Status: as.RunStatusFailed, Error: &as.RunError{Kind: "agent", Code: "agent", Message: "execution failed"}}
 		if errors.Is(execErr, context.Canceled) || errors.Is(execErr, context.DeadlineExceeded) {
 			outcome.Status = as.RunStatusCancelled
 		}
