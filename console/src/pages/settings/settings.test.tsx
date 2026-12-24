@@ -28,6 +28,7 @@ it('persists the confirmed endpoint only, clears credentials and routes to the s
   expect(screen.getByRole('dialog')).toBeVisible()
   await user.click(screen.getByText('Confirm address'))
   await waitFor(() => expect(screen.getByText('Disconnected')).toBeVisible())
+  await waitFor(() => expect(url).toHaveFocus())
   expect(localStorage.getItem('console.address')).toBe('https://runtime.example')
   await user.click(test())
   expect(pending).toHaveBeenCalledTimes(1)

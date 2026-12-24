@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigation } from 'react-router-dom'
+import { LoadingState } from '@/components/feedback'
 import { ChevronRight, Moon, PanelLeft, Sun } from 'lucide-react'
 import { navigation } from '@/app/navigation'
 import { useConnection } from '@/app/connection'
@@ -31,6 +32,7 @@ function Sidebar({ close }: { close?: () => void }) {
 }
 export function ConsoleLayout() {
   const { pathname } = useLocation()
+  const { state } = useNavigation()
   const current = navigation.find((n) => n.path === pathname.split('/')[1])
   const { status } = useConnection()
   const { theme, toggle } = useTheme()
@@ -100,7 +102,7 @@ export function ConsoleLayout() {
             </Tooltip>
           </header>
           <main id="content" tabIndex={-1}>
-            <Outlet />
+            {state === 'loading' ? <LoadingState /> : <Outlet />}
           </main>
         </div>
         <Toaster theme={theme} position="bottom-right" />

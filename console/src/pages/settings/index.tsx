@@ -22,6 +22,7 @@ export function Component() {
   const [prompt, setPrompt] = useState(false)
   const [message, setMessage] = useState('')
   const password = useRef<HTMLInputElement>(null)
+  const addressInput = useRef<HTMLInputElement>(null)
   const busy = c.status === 'Connecting'
   const dirty = normalizeAddress(address) !== c.address
   const draft = resolveTarget(address)
@@ -63,6 +64,7 @@ export function Component() {
             <div className="address-row">
               <Input
                 id="address"
+                ref={addressInput}
                 value={address}
                 autoComplete="off"
                 spellCheck={false}
@@ -178,7 +180,12 @@ export function Component() {
         </Card>
       </div>
       <Dialog.Root open={prompt} onOpenChange={setPrompt}>
-        <DialogContent>
+        <DialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            addressInput.current?.focus()
+          }}
+        >
           <Dialog.Title>Use a direct connection?</Dialog.Title>
           <Dialog.Description className="my-4">
             Future tests will send your Owner token directly to <strong>{draft?.address}</strong>.

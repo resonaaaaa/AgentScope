@@ -45,6 +45,12 @@ it('invalidates sessions and ignores a late success even if the transport ignore
   expect(probe).toHaveBeenCalledTimes(1)
   const key = resourceKey('tasks', c.snapshot().session)
   cache.setQueryData(key, 42)
+  const keys = cache
+    .getQueryCache()
+    .getAll()
+    .map((query) => query.queryKey)
+  expect(JSON.stringify(keys)).not.toContain('private')
+  expect(cache.getMutationCache().getAll()).toHaveLength(0)
   c.save(B)
   expect(signal?.aborted).toBe(true)
   expect(cache.getQueryData(key)).toBeUndefined()

@@ -25,8 +25,9 @@ test('root redirects, layout keeps navigation and theme', async () => {
   await user.click(nav.getByText('Tasks'))
   expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeVisible()
 })
-test('a broken page leaves Settings accessible', async () => {
+test('a broken page can retry in place and leaves Settings accessible', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  let broken = true
   const root = routes[0]!
   const router = createMemoryRouter(
     [
@@ -37,7 +38,8 @@ test('a broken page leaves Settings accessible', async () => {
           {
             path: 'fault',
             Component: () => {
-              throw Error('test fault')
+              if (broken) throw Error('test fault')
+              return <h1>Recovered</h1>
             },
             ErrorBoundary: PageError,
           },
@@ -52,6 +54,10 @@ test('a broken page leaves Settings accessible', async () => {
     </Providers>,
   )
   expect(await screen.findByText('Try again')).toBeVisible()
+  expect(screen.getByText('Settings')).toBeVisible()
+  broken = false
+  await userEvent.click(screen.getByText('Try again'))
+  expect(await screen.findByText('Recovered')).toBeVisible()
   await userEvent.click(screen.getByText('Settings'))
   expect(await screen.findByRole('heading', { name: 'Settings' })).toBeVisible()
 })

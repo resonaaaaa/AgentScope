@@ -1,11 +1,14 @@
-import { createBrowserRouter, Link, Navigate, useRevalidator } from 'react-router-dom'
+import { createBrowserRouter, Link, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { FileQuestion } from 'lucide-react'
 import { ConsoleLayout } from '@/layouts/console-layout'
 import { modules } from './navigation'
 import { LoadingState, EmptyState, ErrorState } from '@/components/feedback'
 export function PageError() {
-  const { revalidate } = useRevalidator()
-  return <ErrorState retry={() => void revalidate()} />
+  const navigate = useNavigate()
+  const location = useLocation()
+  return (
+    <ErrorState retry={() => void navigate(location, { replace: true, state: location.state })} />
+  )
 }
 const views = {
   tasks: () => import('@/pages/tasks'),
