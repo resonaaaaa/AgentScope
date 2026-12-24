@@ -9,6 +9,7 @@ import { RuntimeArt } from './runtime-art'
 
 export function Component() {
   const { status, address } = useConnection()
+  const offline = status === 'Disconnected'
   const ready = status === 'Connected'
   return (
     <>
@@ -49,11 +50,19 @@ export function Component() {
         <h2>Runtime statistics</h2>
         <Card>
           <EmptyState
-            title={ready ? 'Statistics unavailable' : 'No runtime connected'}
+            title={
+              ready
+                ? 'Statistics unavailable'
+                : offline
+                  ? 'No runtime connected'
+                  : 'Statistics unavailable'
+            }
             description={
               ready
                 ? 'Runtime-wide metrics are not available in this release.'
-                : 'Connect your runtime to verify access. Statistics are not available yet.'
+                : offline
+                  ? 'Configure a connection to verify access. Runtime metrics are coming in a later release.'
+                  : 'Open Settings to check the connection.'
             }
           />
         </Card>

@@ -1,4 +1,9 @@
-// Navigation-only interim state until the connection controller is mounted.
+import { createContext, useContext, useSyncExternalStore } from 'react'
+import type { ConnectionController } from './controller'
+export const ConnectionContext = createContext<ConnectionController | null>(null)
 export function useConnection() {
-  return { status: 'Disconnected' as string, address: window.location.origin }
+  const c = useContext(ConnectionContext)
+  if (!c) throw Error('Missing connection provider')
+  const view = useSyncExternalStore(c.subscribe, c.snapshot)
+  return { ...view, disconnect: c.disconnect, test: c.test, save: c.save }
 }

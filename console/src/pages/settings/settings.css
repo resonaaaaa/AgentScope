@@ -1,0 +1,74 @@
+.settings-grid {
+  display: grid;
+  gap: 22px;
+  grid-template-columns: minmax(0, 1.8fr) minmax(270px, 1fr);
+  align-items: start;
+}
+.settings-panel {
+  padding: 26px;
+}
+.settings-panel h2 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.settings-panel h2 svg {
+  color: var(--accent);
+  width: 19px;
+}
+.settings-panel label {
+  display: block;
+  font-size: 13px;
+  font-weight: 550;
+  margin-bottom: 8px;
+}
+.address-row,
+.actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.address-row input {
+  flex: 1 0 180px;
+}
+.address-row input,
+dd code {
+  font-size: 13px;
+  font-family: var(--font-mono);
+}
+.settings-panel p {
+  font-size: 13px;
+  margin-top: 10px;
+}
+.settings-panel .invalid {
+  color: var(--failed);
+}
+.settings-panel .separator {
+  margin: 26px 0;
+}
+.actions,
+.settings-panel .alert,
+.details p {
+  margin-top: 22px;
+}
+.details dt {
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.details dd {
+  margin-bottom: 15px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 990px) {
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-panel {
+    padding: 20px;
+  }
+  .address-row button {
+    flex: auto;
+  }
+}
