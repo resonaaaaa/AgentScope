@@ -6,3 +6,15 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  value: vi
+    .fn()
+    .mockImplementation(() => ({
+      matches: false,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+})

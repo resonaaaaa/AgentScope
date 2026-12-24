@@ -1,7 +1,9 @@
+import { BrowserRouter } from 'react-router-dom'
+import { ConsoleLayout } from '@/layouts/console-layout'
 export function App() {
   return (
-    <main>
-      <h1>AgentScope Console</h1>
-    </main>
+    <BrowserRouter>
+      <ConsoleLayout />
+    </BrowserRouter>
   )
 }
