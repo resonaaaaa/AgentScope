@@ -1,9 +1,11 @@
-import { BrowserRouter } from 'react-router-dom'
-import { ConsoleLayout } from '@/layouts/console-layout'
+import { RouterProvider } from 'react-router-dom'
+import { makeRouter } from './router'
+import { Providers } from './providers'
+const router = makeRouter()
 export function App() {
   return (
-    <BrowserRouter>
-      <ConsoleLayout />
-    </BrowserRouter>
+    <Providers>
+      <RouterProvider router={router} />
+    </Providers>
   )
 }
