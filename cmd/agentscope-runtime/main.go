@@ -67,6 +67,10 @@ func run(ctx context.Context, addr string, migrate bool) error {
 			}
 		}
 	}
+	operators, err := parseOperatorTokens(os.Getenv("AGENTSCOPE_OPERATOR_TOKENS"), tokens, workers)
+	if err != nil {
+		return err
+	}
 	db, err := mysql.Open(ctx, dsn)
 	if err != nil {
 		return errors.New("runtime database unavailable")
@@ -83,8 +87,14 @@ func run(ctx context.Context, addr string, migrate bool) error {
 	var bg sync.WaitGroup
 	bg.Go(func() { scheduler.Run(scans) })
 	bg.Go(func() { dispatcher.Run(scans) })
+	bg.Go(func() { db.RunHeartbeatCleanup(scans, application.DefaultHeartbeatRetention) })
 	defer func() { cancelScans(); bg.Wait() }()
+	var adminSvc *application.WorkerAdminService
+	if len(operators) > 0 {
+		adminSvc = application.NewWorkerAdmin(db, application.DefaultHeartbeatRetention, time.Now().UTC())
+	}
 	handler := httpapi.WithWorkers(httpapi.NewWithHub(application.New(db), tokens, hub), scheduler, workers)
+	handler = httpapi.WithWorkerAdmin(handler, adminSvc, operators)
 	handler = httpapi.WithHealth(handler, func(check context.Context) error {
 		if scans.Err() != nil {
 			return scans.Err()

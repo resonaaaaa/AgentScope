@@ -24,9 +24,12 @@ export function Component() {
   const [address, setAddress] = useState(c.address)
   const [prompt, setPrompt] = useState(false)
   const [message, setMessage] = useState('')
+  const [adminMessage, setAdminMessage] = useState('')
   const password = useRef<HTMLInputElement>(null)
+  const adminPassword = useRef<HTMLInputElement>(null)
   const addressInput = useRef<HTMLInputElement>(null)
   const busy = c.status === 'Connecting'
+  const adminBusy = c.admin.status === 'Connecting'
   const dirty = normalizeAddress(address) !== c.address
   const draft = resolveTarget(address)
   function save() {
@@ -34,6 +37,7 @@ export function Component() {
     const persisted = c.save(draft.address)
     setAddress(draft.address)
     setMessage('')
+    setAdminMessage('')
     setPrompt(false)
     toast(
       persisted
@@ -43,8 +47,15 @@ export function Component() {
   }
   function disconnect() {
     if (password.current) password.current.value = ''
+    if (adminPassword.current) adminPassword.current.value = ''
     setMessage('')
+    setAdminMessage('')
     c.disconnect()
+  }
+  function disconnectAdmin() {
+    if (adminPassword.current) adminPassword.current.value = ''
+    setAdminMessage('')
+    c.disconnectAdmin()
   }
   return (
     <>
@@ -188,6 +199,81 @@ export function Component() {
               <div>{label(c.error.message)}</div>
             </Alert>
           )}
+          <Separator />
+          <h2>
+            <LockKeyhole />
+            {tr('Operator credentials')}
+          </h2>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const value = adminPassword.current?.value
+              if (!value && !c.admin.canRetry) {
+                setAdminMessage('Enter an Operator token to connect Worker management.')
+                return
+              }
+              if (value && !/^[\x21-\x7e]+$/.test(value)) {
+                setAdminMessage('Check the token for spaces or unsupported characters.')
+                return
+              }
+              if (adminBusy || dirty) return
+              setAdminMessage('')
+              if (adminPassword.current) adminPassword.current.value = ''
+              void c.testAdmin(value || undefined)
+            }}
+          >
+            <label htmlFor="operator">{tr('Operator token')}</label>
+            <Input
+              type="password"
+              id="operator"
+              ref={adminPassword}
+              key={`admin-${c.admin.session}`}
+              disabled={dirty || adminBusy}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={
+                c.admin.canRetry
+                  ? tr('Token in memory · enter a new one to switch Operator')
+                  : tr('Enter Operator token')
+              }
+              aria-describedby="admin-token-hint"
+              onChange={() => setAdminMessage('')}
+            />
+            <p id="admin-token-hint">
+              {tr('Kept in memory only. Refreshing or disconnecting clears your token.')}
+            </p>
+            {adminMessage && (
+              <p role="alert" className="invalid">
+                {label(adminMessage)}
+              </p>
+            )}
+            <div className="actions">
+              <Button type="submit" busy={adminBusy} disabled={dirty}>
+                {!adminBusy && (c.admin.status === 'Unavailable' ? <RefreshCw /> : <Cable />)}
+                {adminBusy
+                  ? tr('Testing…')
+                  : c.admin.status === 'Unavailable'
+                    ? tr('Retry')
+                    : tr('Connect admin')}
+              </Button>
+              <Button variant="outline" type="button" onClick={disconnectAdmin}>
+                <Unplug />
+                {adminBusy ? tr('Cancel') : tr('Disconnect admin')}
+              </Button>
+            </div>
+          </form>
+          {c.admin.error && (
+            <Alert>
+              <strong>
+                {c.admin.error.status || ''} {c.admin.error.code}
+              </strong>
+              <div>
+                {c.admin.error.status === 404 && c.admin.error.code === 'not_found'
+                  ? tr('Worker management is not enabled on this Runtime.')
+                  : label(c.admin.error.message)}
+              </div>
+            </Alert>
+          )}
         </Card>
         <Card className="settings-panel details">
           <h2>{tr('Connection details')}</h2>
@@ -209,6 +295,45 @@ export function Component() {
                 <dt>{tr('Request ID')}</dt>
                 <dd>
                   <code>{c.requestID}</code>
+                </dd>
+              </>
+            )}
+          </dl>
+          <Separator />
+          <h2>{tr('Worker management status')}</h2>
+          <div data-testid="admin-status" aria-live="polite">
+            <StatusBadge
+              status={
+                c.admin.status === 'Connected'
+                  ? 'Admin connected'
+                  : c.admin.status === 'Connecting'
+                    ? 'Admin connecting'
+                    : c.admin.status === 'Unauthorized'
+                      ? 'Admin unauthorized'
+                      : c.admin.status === 'Unavailable'
+                        ? 'Admin unavailable'
+                        : 'Admin disconnected'
+              }
+            />
+          </div>
+          <dl>
+            <dt>{tr('Permissions')}</dt>
+            <dd>
+              {c.admin.permissions.length ? (
+                <code>{c.admin.permissions.join(', ')}</code>
+              ) : (
+                tr('None')
+              )}
+            </dd>
+            <dt>{tr('Last verified')}</dt>
+            <dd>
+              {c.admin.verifiedAt ? formatTime(c.admin.verifiedAt, locale) : tr('Not verified')}
+            </dd>
+            {c.admin.requestID && (
+              <>
+                <dt>{tr('Request ID')}</dt>
+                <dd>
+                  <code>{c.admin.requestID}</code>
                 </dd>
               </>
             )}

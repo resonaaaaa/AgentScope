@@ -43,6 +43,8 @@ export class TestRuntime {
   readonly second = randomBytes(32).toString('hex')
   private workers = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')]
   readonly token = randomBytes(32).toString('hex')
+  readonly operatorRead = randomBytes(32).toString('hex')
+  readonly operatorDrain = randomBytes(32).toString('hex')
   // Report only the stage, never child process output or connection parameters.
   stage = 'configuration'
   async prepare() {
@@ -80,6 +82,13 @@ export class TestRuntime {
           ]),
         ),
       ),
+      AGENTSCOPE_OPERATOR_TOKENS: JSON.stringify({
+        [this.operatorRead]: { operator_id: 'e2e-viewer', permissions: ['workers:read'] },
+        [this.operatorDrain]: {
+          operator_id: 'e2e-admin',
+          permissions: ['workers:read', 'workers:drain'],
+        },
+      }),
     }
     this.stage = 'migration'
     execFileSync(this.bin, ['-migrate'], { ...common, env: this.env })

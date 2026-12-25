@@ -1,5 +1,26 @@
 # Console 使用的 Runtime 契约
 
+## M5.3 Worker 管理
+
+依据 [管理路由](../runtime/transport/http/admin.go)、[管理领域模型](../runtime/domain/admin.go)、[管理用例](../runtime/application/admin.go) 与 [Runtime 说明](../runtime/README.md)。管理接口使用独立的 Operator Bearer 凭证（`AGENTSCOPE_OPERATOR_TOKENS`），禁止回退使用 Owner Token，也不调用 `/v1/worker*` 节点私有路由。
+
+| 端点 | 所需权限 | 调用约定 |
+|---|---|---|
+| `GET /v1/admin/worker-summary` | `workers:read` | 全局统计与管理会话探测入口。返回 `observed_at`、`total`、`active`、`idle`、`busy`、`draining`、`unavailable`、`permissions`。 |
+| `GET /v1/admin/workers` | `workers:read` | 可选 `status`（`active`/`draining`/`offline`）、`agent_type`、`limit`（1–100，默认 20）、`cursor`。按 `worker_id` 升序返回 `observed_at`、`workers`、`next_cursor?`。 |
+| `GET /v1/admin/workers/{workerID}` | `workers:read` | 返回 `observed_at`、`worker`、`leases`（有效租约列表，仅含 `task_id`、`attempt_id`、`expires_at`）。同时承担 Drain 状态查询。 |
+| `GET /v1/admin/workers/{workerID}/attempts` | `workers:read` | 可选 `limit`、`cursor`。按 `created_at DESC, attempt_id DESC` 返回 `attempts`、`next_cursor?`。不含 `error_message`、`fencing_token`、`owner_id`。 |
+| `GET /v1/admin/workers/{workerID}/heartbeats` | `workers:read` | 可选 `limit`、`cursor`。按 `received_at DESC, seq DESC` 返回 `heartbeats`、`next_cursor?`、`retention_seconds`、`collection_started_at`。 |
+| `POST /v1/admin/workers/{workerID}/drain` | `workers:drain` | 正文仅含 `{"expected_registration_id":"..."}`，关闭自动重试。成功返回 `200`、`observed_at`、`worker`、`changed`。 |
+
+错误码映射：
+- `400 invalid_request`：非法参数、非法或筛选不匹配的游标、非法 Drain 请求体。
+- `401 unauthorized`：缺失、无效或非 Operator 凭证，前端终止管理会话并清理管理缓存（保留有效 Owner 会话）。
+- `403 forbidden`：缺少对应权限，局部提示，不注销当前管理会话。
+- `404 not_found`：Runtime 未启用管理能力；`404 worker_not_found`：节点不存在。
+- `409 worker_registration_changed` / `worker_offline` / `worker_heartbeat_expired`：Drain 并发/状态冲突，展示明确原因并刷新详情。
+- `500 internal_error`、`503 storage_unavailable`：不推断写操作结果，保留最后可信状态。
+
 ## M5.2 任务管理
 
 后端契约变更为零，核对基线为 `61ea482`。依据 [Owner 路由](../runtime/transport/http/handler.go)、[领域类型](../runtime/domain/task.go)、[创建规则](../runtime/application/service.go)、[结果](../runtime/domain/result.go) 和 [流协议](../runtime/transport/http/stream.go)。客户端见 [任务 API](src/api/tasks.ts) 和 [SSE 消费器](src/api/task-events.ts)。

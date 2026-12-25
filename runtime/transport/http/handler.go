@@ -108,6 +108,8 @@ func classify(err error) (int, error) {
 	}{
 		{d.ErrCheckpointNotFound, 404}, {d.ErrCheckpointCorrupt, 409}, {d.ErrEffectCorrupt, 409},
 		{d.ErrWorkerUnavailable, 409}, {d.ErrLeaseLost, 409},
+		{d.ErrWorkerNotFound, 404}, {d.ErrNotFound, 404}, {d.ErrInvalidRequest, 400},
+		{d.ErrWorkerRegistrationChanged, 409}, {d.ErrWorkerOffline, 409}, {d.ErrWorkerHeartbeatExpired, 409},
 		{d.ErrTaskNotFound, 404}, {d.ErrInvalidTaskInput, 400}, {d.ErrTaskStateConflict, 409}, {d.ErrIdempotencyConflict, 409}, {d.ErrUnauthorized, 401}, {d.ErrForbidden, 403}, {d.ErrStorageUnavailable, 503},
 	} {
 		if errors.Is(err, v.kind) {

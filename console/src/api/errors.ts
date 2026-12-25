@@ -25,22 +25,31 @@ export function httpError(status: number, body: unknown, id?: string) {
   const code = body && typeof body === 'object' && 'error' in body ? body.error : null
   const allowed: Record<string, number> = {
     invalid_task_input: 400,
+    invalid_request: 400,
     unauthorized: 401,
     forbidden: 403,
+    not_found: 404,
     task_not_found: 404,
+    worker_not_found: 404,
     task_state_conflict: 409,
     idempotency_conflict: 409,
+    worker_registration_changed: 409,
+    worker_offline: 409,
+    worker_heartbeat_expired: 409,
     internal_error: 500,
     storage_unavailable: 503,
   }
-  return new APIError(
-    status,
-    typeof code === 'string' && allowed[code] === status ? code : fallback,
-    code === 'idempotency_conflict' && status === 409
-      ? 'This key already belongs to a different request. Review the original task.'
-      : message,
-    id,
-  )
+  const customMessages: Record<string, string> = {
+    idempotency_conflict: 'This key already belongs to a different request. Review the original task.',
+    worker_not_found: 'Worker not found.',
+    worker_registration_changed:
+      'Worker re-registered with a new registration ID. Refresh and review the latest state.',
+    worker_offline: 'Worker is already offline and cannot be drained.',
+    worker_heartbeat_expired:
+      'Worker heartbeat has expired. Verify liveness before draining.',
+  }
+  const resolvedCode = typeof code === 'string' && allowed[code] === status ? code : fallback
+  return new APIError(status, resolvedCode, customMessages[resolvedCode] ?? message, id)
 }
 export function networkError() {
   return new APIError(

@@ -33,7 +33,10 @@ func MigrateUp(ctx context.Context, dsn string) error {
 	})
 }
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db         *sql.DB
+	heartbeats *heartbeatCollector
+}
 
 func Open(ctx context.Context, dsn string) (*Store, error) {
 	cfg, err := driver.ParseDSN(dsn)
@@ -57,10 +60,15 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		db.Close()
 		return nil, storage(err)
 	}
-	return &Store{db}, nil
+	return &Store{db: db, heartbeats: newHeartbeatCollector(db)}, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	if s.heartbeats != nil {
+		s.heartbeats.close(5 * time.Second)
+	}
+	return s.db.Close()
+}
 
 func storage(err error) error {
 	if err == nil {

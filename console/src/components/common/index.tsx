@@ -22,14 +22,24 @@ export function PageHeader({
 }
 const tones: Record<string, string> = {
   connected: 'success',
+  'admin connected': 'success',
   succeeded: 'success',
+  active: 'success',
   connecting: 'running',
+  'admin connecting': 'running',
   running: 'running',
+  leased: 'running',
   unavailable: 'failed',
+  'admin unavailable': 'failed',
   unauthorized: 'failed',
+  'admin unauthorized': 'failed',
   failed: 'failed',
+  offline: 'failed',
+  lost: 'failed',
+  expired: 'failed',
   waiting: 'waiting',
   pending: 'waiting',
+  draining: 'waiting',
 }
 export function StatusBadge({ status }: { status: string }) {
   const { label, tr } = useLocale()

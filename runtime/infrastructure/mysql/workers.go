@@ -22,7 +22,7 @@ func (t tx) now(ctx context.Context) (time.Time, error) {
 
 func (t tx) worker(ctx context.Context, id string) (d.Worker, error) {
 	var w d.Worker
-	err := t.QueryRowContext(ctx, `SELECT id,status,max_concurrency,registered_at,last_heartbeat_at FROM workers WHERE id=? FOR UPDATE`, id).Scan(&w.ID, &w.Status, &w.MaxConcurrency, &w.RegisteredAt, &w.LastHeartbeatAt)
+	err := t.QueryRowContext(ctx, `SELECT id,registration_id,status,max_concurrency,registered_at,last_heartbeat_at FROM workers WHERE id=? FOR UPDATE`, id).Scan(&w.ID, &w.RegistrationID, &w.Status, &w.MaxConcurrency, &w.RegisteredAt, &w.LastHeartbeatAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return w, d.ErrWorkerUnavailable
 	}
@@ -31,9 +31,10 @@ func (t tx) worker(ctx context.Context, id string) (d.Worker, error) {
 
 func (s *Store) Register(ctx context.Context, id string, r d.Registration) (w d.Worker, err error) {
 	err = s.schedule(ctx, func(t tx) error {
-		_, e := t.ExecContext(ctx, `INSERT INTO workers(id,status,max_concurrency,registered_at,last_heartbeat_at)
- VALUES(?,'active',?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE
- status='active',max_concurrency=?,registered_at=UTC_TIMESTAMP(6),last_heartbeat_at=UTC_TIMESTAMP(6)`, id, r.MaxConcurrency, r.MaxConcurrency)
+		regID := d.NewID()
+		_, e := t.ExecContext(ctx, `INSERT INTO workers(id,registration_id,status,max_concurrency,registered_at,last_heartbeat_at)
+ VALUES(?,?,'active',?,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE
+ registration_id=?,status='active',max_concurrency=?,registered_at=UTC_TIMESTAMP(6),last_heartbeat_at=UTC_TIMESTAMP(6)`, id, regID, r.MaxConcurrency, regID, r.MaxConcurrency)
 		if e != nil {
 			return storage(e)
 		}
@@ -69,6 +70,15 @@ func (s *Store) Touch(ctx context.Context, id string, drain bool) (w d.Worker, e
 		}
 		return t.loadWorker(ctx, id, &w)
 	})
+	if err == nil && !drain && s.heartbeats != nil {
+		s.heartbeats.enqueue(heartbeatEvent{
+			workerID:       w.ID,
+			registrationID: w.RegistrationID,
+			registeredAt:   w.RegisteredAt.UTC(),
+			status:         w.Status,
+			receivedAt:     w.LastHeartbeatAt.UTC(),
+		})
+	}
 	return
 }
 
