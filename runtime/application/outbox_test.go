@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ type stubOutboxStore struct {
 	claimErr   error
 	settleErr  error
 	lagSeconds float64
-	settled    int
+	settled    atomic.Int64
 }
 
 func (s *stubOutboxStore) ClaimEvents(_ context.Context, _ int) ([]d.OutboxEvent, error) {
@@ -47,7 +48,7 @@ func (s *stubOutboxStore) SettleEvent(ctx context.Context, e d.OutboxEvent, ok b
 }
 
 func (s *stubOutboxStore) SettleEventWithLag(_ context.Context, _ d.OutboxEvent, ok bool) (float64, bool, error) {
-	s.settled++
+	s.settled.Add(1)
 	if s.settleErr != nil {
 		return 0, false, s.settleErr
 	}
@@ -91,8 +92,8 @@ func TestDispatcherHealthProgressAndRetries(t *testing.T) {
 		{OutboxID: "o2", Attempts: 2, TaskEvent: d.TaskEvent{ID: "e2", TaskID: "t2"}},
 	}
 	n, err = dsp.Dispatch(t.Context())
-	if err != nil || n != 2 || store.settled != 2 {
-		t.Fatalf("unexpected retry dispatch: n=%d err=%v settled=%d", n, err, store.settled)
+	if settled := store.settled.Load(); err != nil || n != 2 || settled != 2 {
+		t.Fatalf("unexpected retry dispatch: n=%d err=%v settled=%d", n, err, settled)
 	}
 
 	// 3 consecutive claim errors -> degraded

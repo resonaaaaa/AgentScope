@@ -44,8 +44,12 @@ test('Observability health, snapshot, permission isolation and trace lookup', as
     await expect(page.getByText('Anonymous Runtime probes')).toBeVisible({ timeout: 10000 })
     await page.getByLabel('Operator token').fill(rt.operatorRead)
     await page.getByRole('button', { name: 'Connect admin' }).click()
-    await expect(page.getByText('System health')).toBeVisible({ timeout: 12000 })
-    await expect(page.getByText('Deployment snapshot')).toBeVisible({ timeout: 12000 })
+    await expect(page.getByRole('heading', { name: 'System health', exact: true })).toBeVisible({
+      timeout: 12000,
+    })
+    await expect(page.getByRole('heading', { name: 'Deployment snapshot', exact: true })).toBeVisible({
+      timeout: 12000,
+    })
   } finally {
     await rt.dispose()
   }
