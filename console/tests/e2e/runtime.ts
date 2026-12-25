@@ -5,8 +5,28 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
+import { get } from 'node:http'
 import { createServer } from 'node:net'
 const port = 8080
+// Each readiness probe uses a fresh local socket, including after a forced restart.
+function ready() {
+  return new Promise<boolean>((resolve) => {
+    const probe = get(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/health/ready',
+        agent: false,
+        signal: AbortSignal.timeout(1000),
+      },
+      (res) => {
+        res.resume()
+        resolve(res.statusCode === 200)
+      },
+    )
+    probe.on('error', () => resolve(false))
+  })
+}
 async function freePort() {
   const server = createServer()
   server.listen(port, '127.0.0.1')
@@ -18,6 +38,10 @@ export class TestRuntime {
   private dir = ''
   private bin = ''
   private env: NodeJS.ProcessEnv = {}
+  private worker?: ChildProcess
+  private workerBin = ''
+  readonly second = randomBytes(32).toString('hex')
+  private workers = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')]
   readonly token = randomBytes(32).toString('hex')
   // Report only the stage, never child process output or connection parameters.
   stage = 'configuration'
@@ -34,14 +58,32 @@ export class TestRuntime {
       cwd: resolve('..'),
       env: { ...process.env, GOWORK: 'off', CONSOLE_E2E_DSN: '' },
     })
+    this.workerBin = join(this.dir, process.platform === 'win32' ? 'worker.exe' : 'worker')
+    execFileSync('go', ['build', '-o', this.workerBin, './cmd/agentscope-worker'], {
+      ...common,
+      cwd: resolve('..'),
+      env: { ...process.env, GOWORK: 'off', CONSOLE_E2E_DSN: '' },
+    })
     this.env = {
       SystemRoot: process.env.SystemRoot,
       PATH: process.env.PATH,
       AGENTSCOPE_RUNTIME_DSN: dsn,
-      AGENTSCOPE_RUNTIME_TOKENS: JSON.stringify({ [this.token]: 'console-owner' }),
+      AGENTSCOPE_RUNTIME_TOKENS: JSON.stringify({
+        [this.token]: 'owner-' + randomBytes(6).toString('hex'),
+        [this.second]: 'other-' + randomBytes(6).toString('hex'),
+      }),
+      AGENTSCOPE_WORKER_TOKENS: JSON.stringify(
+        Object.fromEntries(
+          this.workers.map((token, i) => [
+            token,
+            'worker-' + i + '-' + randomBytes(5).toString('hex'),
+          ]),
+        ),
+      ),
     }
     this.stage = 'migration'
     execFileSync(this.bin, ['-migrate'], { ...common, env: this.env })
+    execFileSync(this.workerBin, ['-migrate'], { ...common, env: this.workerEnv(0) })
     await this.start()
   }
   async start() {
@@ -54,15 +96,14 @@ export class TestRuntime {
     })
     const deadline = Date.now() + 25000
     while (Date.now() < deadline && this.child.exitCode === null) {
-      const res = await fetch('http://127.0.0.1:8080/health/ready', {
-        signal: AbortSignal.timeout(1000),
-      }).catch(() => null)
-      if (res?.status === 200) {
+      if (await ready()) {
         this.stage = 'browser'
         return
       }
       await delay(180)
     }
+    this.stage =
+      this.child.exitCode === null ? 'readiness timeout' : 'runtime exited before readiness'
     throw Error('Runtime readiness failed')
   }
   async stop() {
@@ -79,7 +120,33 @@ export class TestRuntime {
     }
     this.child = undefined
   }
+  private workerEnv(index: number) {
+    return {
+      SystemRoot: process.env.SystemRoot,
+      PATH: process.env.PATH,
+      AGENTSCOPE_RECORDING_DSN: this.env.AGENTSCOPE_RUNTIME_DSN,
+      AGENTSCOPE_WORKER_TOKEN: this.workers[index],
+    }
+  }
+  launch(index: number) {
+    this.worker = spawn(
+      this.workerBin,
+      ['-runtime', 'http://127.0.0.1:8080', '-concurrency', '2'],
+      { env: this.workerEnv(index), windowsHide: true, stdio: 'ignore' },
+    )
+  }
+  async killWorker() {
+    const p = this.worker
+    if (p && p.exitCode === null && p.signalCode === null) {
+      const done = once(p, 'exit')
+      p.kill('SIGKILL')
+      await done
+    }
+    this.worker = undefined
+  }
   async dispose() {
+    await this.killWorker()
+    if (this.workerBin && existsSync(this.workerBin)) unlinkSync(this.workerBin)
     await this.stop()
     if (this.bin && existsSync(this.bin)) unlinkSync(this.bin)
     if (this.dir) rmdirSync(this.dir)

@@ -70,7 +70,11 @@ function List({ api, session }: Session) {
         <div className="task-tools">
           <label>
             Status
-            <Select value={params.status} onChange={(e) => change('status', e.target.value)}>
+            <Select
+              aria-label="Status"
+              value={params.status}
+              onChange={(e) => change('status', e.target.value)}
+            >
               <option value="">All statuses</option>
               {statuses.map((v) => (
                 <option key={v}>{v}</option>
@@ -79,7 +83,11 @@ function List({ api, session }: Session) {
           </label>
           <label>
             Page size
-            <Select value={params.limit} onChange={(e) => change('limit', e.target.value)}>
+            <Select
+              aria-label="Page size"
+              value={params.limit}
+              onChange={(e) => change('limit', e.target.value)}
+            >
               {[10, 20, 50, 100].map((v) => (
                 <option key={v}>{v}</option>
               ))}

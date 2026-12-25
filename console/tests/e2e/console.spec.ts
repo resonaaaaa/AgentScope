@@ -39,6 +39,10 @@ for (const base of [dev, preview]) {
     for (const path of ['tasks', 'workers', 'executions']) {
       await page.goto(base + '/' + path + '/abc')
       await page.reload()
+      if (path === 'tasks') {
+        await expect(page.getByText('Connect a runtime')).toBeVisible()
+        continue
+      }
       await expect(page.getByText('Detail view unavailable')).toBeVisible()
       await expect(page.locator('nav [aria-current=page]')).toHaveAttribute('href', '/' + path)
       await page.getByRole('link', { name: /Back to/ }).click()
@@ -76,6 +80,7 @@ test('real Runtime: Owner, invalid token, restart, privacy and proxy precedence'
   const marker = runtime.token
   let leak = false
   const requests: Promise<boolean>[] = []
+  let probes = 0
   page.on('console', (msg) => {
     if (msg.text().includes(marker)) leak = true
   })
@@ -86,12 +91,13 @@ test('real Runtime: Owner, invalid token, restart, privacy and proxy precedence'
     const u = new URL(req.url())
     if (u.href.includes(marker)) leak = true
     if (u.pathname.startsWith('/v1/')) {
+      if (u.searchParams.get('limit') === '1') probes++
       requests.push(
         req.headersArray().then((headers) => {
           const auth = headers.filter((h) => h.name.toLowerCase() === 'authorization')
           return (
             req.method() === 'GET' &&
-            u.href === dev + '/v1/tasks?limit=1' &&
+            [dev + '/v1/tasks?limit=1', dev + '/v1/tasks?limit=20'].includes(u.href) &&
             auth.length === 1 &&
             auth[0]?.value.startsWith('Bearer ') === true
           )
@@ -114,7 +120,7 @@ test('real Runtime: Owner, invalid token, restart, privacy and proxy precedence'
     await status(page, 'Connected')
     expect((await (await response).json()).tasks).toEqual([])
     await page.getByRole('navigation').getByText('Tasks').click()
-    await expect(page.getByText(/Tasks coming in/)).toBeVisible()
+    await expect(page.getByText('No tasks yet')).toBeVisible()
     await page.getByRole('navigation').getByText('Settings').click()
     const stored = await page.evaluate(async () =>
       JSON.stringify([
@@ -144,7 +150,8 @@ test('real Runtime: Owner, invalid token, restart, privacy and proxy precedence'
     await status(page, 'Connected')
     await page.getByRole('button', { name: 'Disconnect' }).click()
     await status(page, 'Disconnected')
-    expect(requests).toHaveLength(5)
+    expect(probes).toBe(5)
+    expect(requests.length).toBeGreaterThan(probes)
     expect((await Promise.all(requests)).every(Boolean)).toBe(true)
     for (const file of readdirSync('dist', { recursive: true, withFileTypes: true })) {
       if (file.isFile() && readFileSync(join(file.parentPath, file.name)).includes(marker))

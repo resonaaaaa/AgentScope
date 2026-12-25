@@ -89,3 +89,56 @@ it('keeps probes anonymous, rejects fallback HTML and reports 503', async () => 
   expect(f.mock.calls[0]?.[1]).not.toHaveProperty('headers')
   await expect(health(origin, 'ready', signal)).rejects.toMatchObject({ status: 503 })
 })
+
+it('discards a delayed create and never consumes a stale stream after rotation', async () => {
+  const c = new ConnectionController(createQueryClient(), origin, async () => ({}))
+  await c.test('one')
+  const old = c.operations(c.snapshot().session)!
+  let finish!: () => void
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(Response.json(item, { status: 201 }))
+        }),
+    ),
+  )
+  const create = old.createTask('{}', 'original')
+  await c.test('two')
+  finish()
+  await expect(create).rejects.toMatchObject({ code: 'cancelled' })
+  const consume = vi.fn()
+  await expect(old.stream('T', 4, true, signal, consume)).rejects.toMatchObject({
+    code: 'cancelled',
+  })
+  expect(consume).not.toHaveBeenCalled()
+})
+it('uses the exclusive SSE header on reconnect and applies separate handshake and idle deadlines', async () => {
+  vi.useFakeTimers()
+  const fetch = vi.fn(
+    async (_url: string, init: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            init.signal?.addEventListener('abort', () => controller.error(Error('closed')))
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  )
+  vi.stubGlobal('fetch', fetch)
+  const pending = api
+    .stream('T', 12, true, signal, async (reader) => {
+      await reader.read()
+    })
+    .catch((e) => e)
+  await vi.advanceTimersByTimeAsync(11000)
+  expect(fetch.mock.calls[0]?.[1].headers).toMatchObject({
+    'Last-Event-ID': '12',
+    Accept: 'text/event-stream',
+  })
+  expect(fetch.mock.calls[0]?.[1].signal?.aborted).toBe(false)
+  await vi.advanceTimersByTimeAsync(34001)
+  expect(await pending).toMatchObject({ code: 'timeout' })
+})

@@ -1,6 +1,6 @@
 import { Events } from './events'
 import { Cancel } from './commands'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
@@ -24,7 +24,7 @@ export function Payload({
   text: string
   open?: boolean
 }) {
-  const view = inspectJSON(text, true).display
+  const view = useMemo(() => inspectJSON(text, true).display, [text])
   return (
     <details open={open} className="payload">
       <summary>

@@ -9,6 +9,7 @@ export default defineConfig({
   expect: { timeout: 9000 },
   reporter: './tests/e2e/reporter.ts',
   use: {
+    actionTimeout: 12000,
     baseURL: host + ':5173',
     channel: process.env.CONSOLE_BROWSER_CHANNEL,
     trace: 'off',

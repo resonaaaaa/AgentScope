@@ -61,6 +61,10 @@ export async function send<T>(
       const body: unknown = await response.json().catch(() => null)
       throw httpError(response.status, body, requestID(response, body, token))
     }
+    if (combined.aborted) {
+      await response.body?.cancel()
+      combined.throwIfAborted()
+    }
     const result = await consume(response, heartbeat)
     combined.throwIfAborted()
     return result

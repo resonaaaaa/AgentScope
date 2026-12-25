@@ -97,3 +97,39 @@ it('backs off five times, polls, then releases timers on cleanup', async () => {
   sub.close()
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it('releases subscriptions on hide, strict remount, session rotation and close', async () => {
+  const c = new AbortController()
+  let count = 0,
+    peak = 0
+  const api = {
+    signal: c.signal,
+    events: vi.fn().mockResolvedValue([]),
+    stream: vi.fn(
+      (_id, _after, _resume, s: AbortSignal) =>
+        new Promise<void>((resolve) => {
+          count++
+          peak = Math.max(count, peak)
+          s.addEventListener('abort', () => {
+            count--
+            resolve()
+          })
+        }),
+    ),
+  } as unknown as OwnerAPI
+  const mount = () =>
+    subscribe(api, 'a', { status: vi.fn(), items: vi.fn(), refresh: async () => false })
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  mount().close()
+  const sub = mount()
+  await vi.waitFor(() => expect(count).toBe(1))
+  for (const value of [true, false, true, false]) {
+    hidden.mockReturnValue(value)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.waitFor(() => expect(count).toBe(value ? 0 : 1))
+  }
+  c.abort()
+  expect(count).toBe(0)
+  expect(peak).toBe(1)
+  sub.close()
+})

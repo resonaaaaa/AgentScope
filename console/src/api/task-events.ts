@@ -148,7 +148,12 @@ export function subscribe(api: OwnerAPI, id: string, sink: Sink) {
       signal.throwIfAborted()
       const done = await sink.refresh()
       signal.throwIfAborted()
-      if (done && !line.settled) await history()
+      if (done && !line.settled) {
+        await history()
+        clearTimeout(timer)
+        timer = undefined
+        if (!line.settled) throw malformed()
+      }
       if (done) {
         status('Settled')
         return true
