@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/joho/godotenv"
 	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	"github.com/resonaaaaa/AgentScope/runtime/application"
 	"github.com/resonaaaaa/AgentScope/runtime/infrastructure/mysql"
@@ -33,6 +34,9 @@ func main() {
 }
 
 func run(ctx context.Context, addr string, migrate bool) error {
+	if err := godotenv.Load(); err != nil {
+		log.Println("No .env file found")
+	}
 	dsn := os.Getenv("AGENTSCOPE_RUNTIME_DSN")
 	if dsn == "" {
 		return errors.New("AGENTSCOPE_RUNTIME_DSN required")

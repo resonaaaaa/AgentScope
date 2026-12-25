@@ -1,3 +1,4 @@
+import { LanguageProvider } from '@/i18n'
 import { useState, useEffect, type ReactNode } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { ConnectionContext } from './connection'
@@ -14,8 +15,10 @@ export function Providers({ children }: { children: ReactNode }) {
     }
   }, [controller])
   return (
-    <QueryClientProvider client={cache}>
-      <ConnectionContext.Provider value={controller}>{children}</ConnectionContext.Provider>
-    </QueryClientProvider>
+    <LanguageProvider>
+      <QueryClientProvider client={cache}>
+        <ConnectionContext.Provider value={controller}>{children}</ConnectionContext.Provider>
+      </QueryClientProvider>
+    </LanguageProvider>
   )
 }

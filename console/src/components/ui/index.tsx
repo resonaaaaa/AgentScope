@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import {
@@ -78,13 +79,19 @@ export function DialogContent({
   className,
   ...props
 }: React.ComponentProps<typeof Modal.Content>) {
+  const { tr } = useLocale()
   return (
     <Modal.Portal>
       <Modal.Overlay className="backdrop" />
       <Modal.Content className={cn('dialog', className)} {...props}>
         {children}
         <Modal.Close asChild>
-          <Button variant="ghost" size="icon" aria-label="Close" className="absolute top-3 right-3">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={tr('Close')}
+            className="absolute top-3 right-3"
+          >
             <X />
           </Button>
         </Modal.Close>

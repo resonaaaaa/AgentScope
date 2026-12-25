@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigation } from 'react-router-dom'
 import { LoadingState } from '@/components/feedback'
@@ -8,6 +9,7 @@ import { Button, Dialog, DialogContent, Tooltip, TooltipProvider, Toaster } from
 import { useTheme } from '@/hooks/use-theme'
 
 function Sidebar({ close }: { close?: () => void }) {
+  const { tr, label } = useLocale()
   return (
     <div className="rail">
       <Link className="brand" to="/overview" onClick={close}>
@@ -18,12 +20,12 @@ function Sidebar({ close }: { close?: () => void }) {
         </svg>
         AgentScope
       </Link>
-      <nav aria-label="Main">
-        <span className="group-label">Workspace</span>
+      <nav aria-label={tr('Main')}>
+        <span className="group-label">{tr('Workspace')}</span>
         {navigation.map(({ path, title, icon: Icon }) => (
           <NavLink key={path} to={'/' + path} onClick={close} className="nav-link">
             <Icon size={18} />
-            {title}
+            {label(title)}
           </NavLink>
         ))}
       </nav>
@@ -31,6 +33,7 @@ function Sidebar({ close }: { close?: () => void }) {
   )
 }
 export function ConsoleLayout() {
+  const { tr, label } = useLocale()
   const { pathname } = useLocation()
   const { state } = useNavigation()
   const current = navigation.find((n) => n.path === pathname.split('/')[1])
@@ -38,12 +41,12 @@ export function ConsoleLayout() {
   const { theme, toggle } = useTheme()
   const [mobile, setMobile] = useState(false)
   const [compact, setCompact] = useState(false)
-  const switchTo = theme === 'dark' ? 'light' : 'dark'
+  const switchTo = theme === 'dark' ? tr('Switch to light mode') : tr('Switch to dark mode')
   return (
     <TooltipProvider delayDuration={300}>
       <div className={compact ? 'shell compact' : 'shell'}>
         <a href="#content" className="sr-only focus:not-sr-only focus:fixed focus:z-50">
-          Skip to content
+          {tr('Skip to content')}
         </a>
         <aside className="desktop-rail">
           <Sidebar />
@@ -56,13 +59,13 @@ export function ConsoleLayout() {
                   className="mobile-menu"
                   size="icon"
                   variant="ghost"
-                  aria-label="Open navigation"
+                  aria-label={tr('Open navigation')}
                 >
                   <PanelLeft />
                 </Button>
               </Dialog.Trigger>
               <DialogContent className="drawer" aria-describedby={undefined}>
-                <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+                <Dialog.Title className="sr-only">{tr('Navigation')}</Dialog.Title>
                 <Sidebar close={() => setMobile(false)} />
               </DialogContent>
             </Dialog.Root>
@@ -70,33 +73,28 @@ export function ConsoleLayout() {
               size="icon"
               variant="ghost"
               className="desktop-toggle"
-              aria-label="Toggle sidebar"
+              aria-label={tr('Toggle sidebar')}
               aria-expanded={!compact}
               onClick={() => setCompact(!compact)}
             >
               <PanelLeft />
             </Button>
             <span className="crumb">
-              <span>Console</span>
+              <span>{tr('Console')}</span>
               <ChevronRight size={14} />
-              {current?.title ?? 'Not found'}
+              {current ? label(current.title) : tr('Not found')}
             </span>
             <Link
               className="connection-link"
               to="/settings"
-              aria-label={'Runtime settings: ' + status}
+              aria-label={tr('Runtime settings: ') + label(status)}
             >
               <span className={'dot ' + status} />
-              {status}
+              {label(status)}
             </Link>
             <span className="divider" />
-            <Tooltip label={'Switch to ' + switchTo + ' mode'}>
-              <Button
-                size="icon"
-                variant="ghost"
-                onClick={toggle}
-                aria-label={'Switch to ' + switchTo + ' mode'}
-              >
+            <Tooltip label={switchTo}>
+              <Button size="icon" variant="ghost" onClick={toggle} aria-label={switchTo}>
                 {theme === 'dark' ? <Sun /> : <Moon />}
               </Button>
             </Tooltip>
@@ -105,7 +103,7 @@ export function ConsoleLayout() {
             {state === 'loading' ? <LoadingState /> : <Outlet />}
           </main>
         </div>
-        <Toaster theme={theme} position="bottom-right" />
+        <Toaster containerAriaLabel={tr('Notifications')} theme={theme} position="bottom-right" />
       </div>
     </TooltipProvider>
   )

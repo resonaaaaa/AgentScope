@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import type { ReactNode } from 'react'
 import { Badge } from '@/components/ui'
 export function PageHeader({
@@ -31,11 +32,12 @@ const tones: Record<string, string> = {
   pending: 'waiting',
 }
 export function StatusBadge({ status }: { status: string }) {
+  const { label, tr } = useLocale()
   const tone = tones[status.toLowerCase()] ?? 'neutral'
   return (
     <Badge data-tone={tone}>
       <span className="dot" aria-hidden />
-      {status || 'Unknown'}
+      {label(status) || tr('Unknown')}
     </Badge>
   )
 }

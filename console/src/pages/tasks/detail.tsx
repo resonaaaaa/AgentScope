@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import { Events } from './events'
 import { Cancel } from './commands'
 import { useEffect, useMemo } from 'react'
@@ -40,6 +41,7 @@ export function Payload({
 }
 type Props = Session & { id: string }
 export function Detail({ api, session, id }: Props) {
+  const { tr } = useLocale()
   const { state } = useLocation()
   const back = state?.session === session ? state : null
   const options = (name: string) => ({
@@ -83,10 +85,10 @@ export function Detail({ api, session, id }: Props) {
         state={back}
       >
         <ArrowLeft size={15} />
-        Back to Tasks
+        {tr('Back to Tasks')}
       </Link>
       <PageHeader
-        title="Task details"
+        title={tr('Task details')}
         description={id}
         action={
           <div className="cluster">
@@ -94,7 +96,7 @@ export function Detail({ api, session, id }: Props) {
             {t && <Cancel task={t} api={api} session={session} reload={reload} />}
             <Button variant="outline" busy={task.isFetching} onClick={reload}>
               <RefreshCw />
-              Refresh
+              {tr('Refresh')}
             </Button>
           </div>
         }
@@ -112,48 +114,51 @@ export function Detail({ api, session, id }: Props) {
             </div>
             <dl className="task-facts">
               <div>
-                <dt>Created</dt>
+                <dt>{tr('Created')}</dt>
                 <dd>
                   <Stamp at={t.created_at} />
                 </dd>
               </div>
               <div>
-                <dt>Started</dt>
+                <dt>{tr('Started')}</dt>
                 <dd>
                   <Stamp at={t.started_at} />
                 </dd>
               </div>
               <div>
-                <dt>Finished</dt>
+                <dt>{tr('Finished')}</dt>
                 <dd>
                   <Stamp at={t.finished_at} />
                 </dd>
               </div>
               <div>
-                <dt>Duration</dt>
+                <dt>{tr('Duration')}</dt>
                 <dd>
                   <Duration value={t} />
                 </dd>
               </div>
               <div>
-                <dt>Schema</dt>
+                <dt>{tr('Schema')}</dt>
                 <dd>{t.schema_version}</dd>
               </div>
               <div>
-                <dt>Priority</dt>
+                <dt>{tr('Priority')}</dt>
                 <dd>{t.execution_policy.priority}</dd>
               </div>
               <div>
-                <dt>Attempt limit</dt>
+                <dt>{tr('Attempt limit')}</dt>
                 <dd>{t.execution_policy.max_attempts}</dd>
               </div>
               <div>
-                <dt>Timeout</dt>
-                <dd>{t.execution_policy.timeout_seconds}s</dd>
+                <dt>{tr('Timeout')}</dt>
+                <dd>
+                  {t.execution_policy.timeout_seconds}
+                  {tr('s')}
+                </dd>
               </div>
               {t.execution_policy.deadline_at && (
                 <div>
-                  <dt>Deadline</dt>
+                  <dt>{tr('Deadline')}</dt>
                   <dd>
                     <Stamp at={t.execution_policy.deadline_at} />
                   </dd>
@@ -162,18 +167,18 @@ export function Detail({ api, session, id }: Props) {
             </dl>
           </Card>
           <Card>
-            <h2>Attempts</h2>
+            <h2>{tr('Attempts')}</h2>
             <Problem
               error={attempts.error}
               stale={!!attempts.data}
               retry={() => void attempts.refetch()}
             />
             {attempts.isPending && <LoadingState />}
-            {attempts.data?.length === 0 && <p>Waiting for a worker to claim this task.</p>}
+            {attempts.data?.length === 0 && <p>{tr('Waiting for a worker to claim this task.')}</p>}
             {attempts.data?.map((a) => (
               <article key={a.attempt_id}>
                 <div className="cluster">
-                  <strong>Attempt {a.attempt_number}</strong>
+                  <strong>{tr('Attempt {number}', { number: a.attempt_number })}</strong>
                   <StatusBadge status={a.status} />
                   <code>{a.worker_id}</code>
                   <Duration value={a} />
@@ -181,33 +186,43 @@ export function Detail({ api, session, id }: Props) {
                 <p>
                   <Stamp at={a.started_at} /> → <Stamp at={a.finished_at} />
                 </p>
-                <small>Attempt ID {a.attempt_id}</small>
+                <small>
+                  {tr('Attempt ID')} {a.attempt_id}
+                </small>
                 {a.run_id && (
                   <p>
                     <Link className="task-link" to={'/executions/' + encodeURIComponent(a.run_id)}>
-                      Run {a.run_id}
+                      {tr('Run')} {a.run_id}
                     </Link>{' '}
-                    · Details planned for M5.4
+                    {tr('· Details planned for M5.4')}
                   </p>
                 )}
-                {a.resume_checkpoint_id && <p>Resumed from {a.resume_checkpoint_id}</p>}
-                {a.error_code && <p>Error · {a.error_code}</p>}
+                {a.resume_checkpoint_id && (
+                  <p>
+                    {tr('Resumed from')} {a.resume_checkpoint_id}
+                  </p>
+                )}
+                {a.error_code && (
+                  <p>
+                    {tr('Error ·')} {a.error_code}
+                  </p>
+                )}
               </article>
             ))}
           </Card>
           <Events api={api} id={id} session={session} />
           <Card>
-            <h2>Input &amp; Config</h2>
-            <Payload title="Input" text={t.input} />
-            <Payload title="Config" text={t.config} />
+            <h2>{tr('Input & Config')}</h2>
+            <Payload title={tr('Input')} text={t.input} />
+            <Payload title={tr('Config')} text={t.config} />
           </Card>
           <Card>
-            <h2>Result</h2>
+            <h2>{tr('Result')}</h2>
             {t.status === 'succeeded' ? (
               <>
                 <Problem error={result.error} retry={() => void result.refetch()} />
                 {result.data ? (
-                  <Payload title="Returned JSON" text={result.data.result} open />
+                  <Payload title={tr('Returned JSON')} text={result.data.result} open />
                 ) : (
                   result.isPending && <LoadingState />
                 )}
@@ -215,10 +230,10 @@ export function Detail({ api, session, id }: Props) {
             ) : (
               <p>
                 {t.status === 'failed'
-                  ? 'Task failed · ' + (t.error_code ?? 'See attempts')
+                  ? tr('Task failed · ') + (t.error_code ?? tr('See attempts'))
                   : t.status === 'cancelled'
-                    ? 'Task cancelled. No result.'
-                    : 'No result available.'}
+                    ? tr('Task cancelled. No result.')
+                    : tr('No result available.')}
               </p>
             )}
           </Card>

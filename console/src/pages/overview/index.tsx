@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import { ArrowRight, Globe2, Activity, ShieldCheck, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -16,6 +17,7 @@ import { RuntimeArt } from './runtime-art'
 import './overview.css'
 
 function Probe({ kind }: { kind: 'live' | 'ready' }) {
+  const { tr, label } = useLocale()
   const { session, origin } = useConnection()
   const q = useQuery({
     queryKey: resourceKey('health', session, { kind, origin }),
@@ -28,33 +30,33 @@ function Probe({ kind }: { kind: 'live' | 'ready' }) {
     <div className="probe">
       <Icon size={19} />
       <div>
-        <h3>{kind === 'live' ? 'Live' : 'Ready'}</h3>
+        <h3>{kind === 'live' ? tr('Live') : tr('Ready')}</h3>
         <p>
           {q.error
             ? failed
-              ? 'Service unavailable · 503'
-              : 'Cannot verify'
+              ? tr('Service unavailable · 503')
+              : tr('Cannot verify')
             : q.isPending
-              ? 'Checking…'
-              : 'Healthy'}
+              ? tr('Checking…')
+              : tr('Healthy')}
         </p>
-        {q.error && !failed && <p>{q.error.message}</p>}
+        {q.error && !failed && <p>{label(q.error.message)}</p>}
         {q.data && (
           <small>
-            {q.error ? 'Stale · last healthy' : 'Checked'}{' '}
+            {q.error ? tr('Stale · last healthy') : tr('Checked')}{' '}
             <Stamp at={new Date(q.data).toISOString()} />
           </small>
         )}
         {q.error && (
           <small>
-            Failed <Stamp at={new Date(q.errorUpdatedAt).toISOString()} />
+            {tr('Failed')} <Stamp at={new Date(q.errorUpdatedAt).toISOString()} />
           </small>
         )}
       </div>
       <Button
         variant="ghost"
         size="icon"
-        aria-label={'Check ' + kind}
+        aria-label={kind === 'live' ? tr('Check live') : tr('Check ready')}
         busy={q.isFetching}
         onClick={() => void q.refetch()}
       >
@@ -64,6 +66,7 @@ function Probe({ kind }: { kind: 'live' | 'ready' }) {
   )
 }
 export function Distribution({ rows }: { rows: TaskRow[] }) {
+  const { label } = useLocale()
   const counts = statuses.map((status) => ({
     status,
     count: rows.filter((r) => r.status === status).length,
@@ -82,7 +85,7 @@ export function Distribution({ rows }: { rows: TaskRow[] }) {
         {counts.map(({ status, count }) => (
           <li key={status}>
             <i data-state={status} />
-            {status}
+            {label(status)}
             <strong>{count}</strong>
           </li>
         ))}
@@ -91,17 +94,18 @@ export function Distribution({ rows }: { rows: TaskRow[] }) {
   )
 }
 function Recent({ api, session }: { api: OwnerAPI; session: number }) {
+  const { tr } = useLocale()
   const query = useTasks(api, session)
   const rows = query.data?.tasks
   return (
     <Card className="section task-panel">
       <div className="task-bar">
         <div>
-          <h2>Recent tasks</h2>
-          <p>Latest 20 by creation time · this Owner only</p>
+          <h2>{tr('Recent tasks')}</h2>
+          <p>{tr('Latest 20 by creation time · this Owner only')}</p>
         </div>
         <Link className="button outline-btn" to="/tasks">
-          All tasks <ArrowRight />
+          {tr('All tasks')} <ArrowRight />
         </Link>
       </div>
       <Problem stale={!!rows} error={query.error} retry={() => void query.refetch()} />
@@ -109,16 +113,21 @@ function Recent({ api, session }: { api: OwnerAPI; session: number }) {
       {rows && (
         <>
           <div className="task-bar !py-0">
-            <strong>Sample size · {rows.length}</strong>
+            <strong>
+              {tr('Sample size ·')} {rows.length}
+            </strong>
             <p>
-              Updated <Stamp at={new Date(query.dataUpdatedAt).toISOString()} />
+              {tr('Updated')} <Stamp at={new Date(query.dataUpdatedAt).toISOString()} />
             </p>
           </div>
           <Distribution rows={rows} />
           {rows.length ? (
             <Rows items={rows} />
           ) : (
-            <EmptyState title="No tasks yet" description="Open Tasks to create your first task." />
+            <EmptyState
+              title={tr('No tasks yet')}
+              description={tr('Open Tasks to create your first task.')}
+            />
           )}
         </>
       )}
@@ -126,15 +135,16 @@ function Recent({ api, session }: { api: OwnerAPI; session: number }) {
   )
 }
 export function Component() {
+  const { tr } = useLocale()
   const c = useConnection()
   return (
     <>
-      <PageHeader title="Overview" description="Your AgentScope runtime at a glance." />
+      <PageHeader title={tr('Overview')} description={tr('Your AgentScope runtime at a glance.')} />
       <Card className="hero">
         <RuntimeArt />
         <div className="hero-copy">
           <div className="cluster">
-            <h2>Runtime connection</h2>
+            <h2>{tr('Runtime connection')}</h2>
             <StatusBadge status={c.status} />
           </div>
           <p className="endpoint">
@@ -143,12 +153,12 @@ export function Component() {
           </p>
           <div className="cluster">
             <Link className="button primary" to="/settings">
-              {c.api ? 'Manage connection' : 'Configure connection'}
+              {c.api ? tr('Manage connection') : tr('Configure connection')}
               <ArrowRight />
             </Link>
             {c.verifiedAt && (
               <small>
-                Verified <Stamp at={c.verifiedAt.toISOString()} />
+                {tr('Verified')} <Stamp at={c.verifiedAt.toISOString()} />
               </small>
             )}
           </div>
@@ -163,17 +173,19 @@ export function Component() {
       ) : (
         <Card className="section">
           <EmptyState
-            title="Connect a runtime"
-            description="Verify your Owner token in Settings to see recent tasks. Health checks are anonymous."
+            title={tr('Connect a runtime')}
+            description={tr(
+              'Verify your Owner token in Settings to see recent tasks. Health checks are anonymous.',
+            )}
           />
         </Card>
       )}
       <details className="coverage">
-        <summary>Monitoring coverage</summary>
+        <summary>{tr('Monitoring coverage')}</summary>
         <p>
-          Live checks the process. Ready checks its dependencies together. For MySQL or Dispatcher
-          failures, check the Runtime logs. Individual component health, worker inventory, totals,
-          trends and activity across tasks are unavailable.
+          {tr(
+            'Live checks the process. Ready checks its dependencies together. For MySQL or Dispatcher failures, check the Runtime logs. Individual component health, worker inventory, totals, trends and activity across tasks are unavailable.',
+          )}
         </p>
       </details>
     </>

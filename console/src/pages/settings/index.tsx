@@ -1,5 +1,6 @@
+import { useLocale } from '@/i18n'
 import { useRef, useState } from 'react'
-import { Cable, LockKeyhole, Unplug, RefreshCw, Globe2 } from 'lucide-react'
+import { Cable, LockKeyhole, Unplug, RefreshCw, Globe2, Languages } from 'lucide-react'
 import { useConnection } from '@/app/connection'
 import { effectiveTarget, normalizeAddress, resolveTarget } from '@/app/connection/address'
 import { PageHeader, StatusBadge } from '@/components/common'
@@ -8,6 +9,7 @@ import {
   Card,
   Button,
   Input,
+  Select,
   Separator,
   toast,
   Dialog,
@@ -17,6 +19,7 @@ import { formatTime } from '@/lib/format'
 import './settings.css'
 
 export function Component() {
+  const { tr, label, locale, setLocale, persistent } = useLocale()
   const c = useConnection()
   const [address, setAddress] = useState(c.address)
   const [prompt, setPrompt] = useState(false)
@@ -33,7 +36,9 @@ export function Component() {
     setMessage('')
     setPrompt(false)
     toast(
-      persisted ? 'Runtime address saved' : 'Storage unavailable. Address applied for this visit.',
+      persisted
+        ? tr('Runtime address saved')
+        : tr('Storage unavailable. Address applied for this visit.'),
     )
   }
   function disconnect() {
@@ -44,14 +49,40 @@ export function Component() {
   return (
     <>
       <PageHeader
-        title="Settings"
-        description="Configure the Runtime endpoint and verify your Owner access."
+        title={tr('Settings')}
+        description={tr('Configure the Runtime endpoint and verify your Owner access.')}
       />
+      <Card className="settings-panel language-setting">
+        <div>
+          <label htmlFor="language">
+            <Languages aria-hidden />
+            {tr('Language')}
+          </label>
+          <p id="language-hint" aria-live="polite">
+            {persistent
+              ? tr('Applies immediately in this browser.')
+              : tr('Storage unavailable. Language applied for this visit.')}
+          </p>
+        </div>
+        <Select
+          id="language"
+          aria-describedby="language-hint"
+          value={locale}
+          onChange={(e) => setLocale(e.target.value === 'zh-CN' ? 'zh-CN' : 'en')}
+        >
+          <option lang="en" value="en">
+            English
+          </option>
+          <option lang="zh-CN" value="zh-CN">
+            简体中文
+          </option>
+        </Select>
+      </Card>
       <div className="settings-grid">
         <Card className="settings-panel">
           <h2>
             <Globe2 />
-            Runtime address
+            {tr('Runtime address')}
           </h2>
           <form
             onSubmit={(e) => {
@@ -60,7 +91,7 @@ export function Component() {
               else save()
             }}
           >
-            <label htmlFor="address">Service URL</label>
+            <label htmlFor="address">{tr('Service URL')}</label>
             <div className="address-row">
               <Input
                 id="address"
@@ -73,21 +104,23 @@ export function Component() {
                 aria-describedby="address-hint"
               />
               <Button variant="outline" disabled={!dirty || !draft} type="submit">
-                Save address
+                {tr('Save address')}
               </Button>
             </div>
             <p id="address-hint" className={!draft ? 'invalid' : ''}>
               {!draft
-                ? 'Use an HTTPS origin or local HTTP. Omit paths, credentials, queries and fragments.'
+                ? tr(
+                    'Use an HTTPS origin or local HTTP. Omit paths, credentials, queries and fragments.',
+                  )
                 : dirty
-                  ? 'Save this address before testing. Changing the endpoint clears the token.'
-                  : 'Enter the service root without /v1. Only the address is saved.'}
+                  ? tr('Save this address before testing. Changing the endpoint clears the token.')
+                  : tr('Enter the service root without /v1. Only the address is saved.')}
             </p>
           </form>
           <Separator />
           <h2>
             <LockKeyhole />
-            Owner credentials
+            {tr('Owner credentials')}
           </h2>
           <form
             onSubmit={(e) => {
@@ -107,7 +140,7 @@ export function Component() {
               void c.test(value || undefined)
             }}
           >
-            <label htmlFor="owner">Owner token</label>
+            <label htmlFor="owner">{tr('Owner token')}</label>
             <Input
               type="password"
               id="owner"
@@ -118,28 +151,32 @@ export function Component() {
               spellCheck={false}
               placeholder={
                 c.canRetry
-                  ? 'Token in memory · enter a new one to switch Owner'
-                  : 'Enter Owner token'
+                  ? tr('Token in memory · enter a new one to switch Owner')
+                  : tr('Enter Owner token')
               }
               aria-describedby="token-hint"
               onChange={() => setMessage('')}
             />
             <p id="token-hint">
-              Kept in memory only. Refreshing or disconnecting clears your token.
+              {tr('Kept in memory only. Refreshing or disconnecting clears your token.')}
             </p>
             {message && (
               <p role="alert" className="invalid">
-                {message}
+                {label(message)}
               </p>
             )}
             <div className="actions">
               <Button type="submit" busy={busy} disabled={dirty}>
                 {!busy && (c.status === 'Unavailable' ? <RefreshCw /> : <Cable />)}
-                {busy ? 'Testing…' : c.status === 'Unavailable' ? 'Retry' : 'Test connection'}
+                {busy
+                  ? tr('Testing…')
+                  : c.status === 'Unavailable'
+                    ? tr('Retry')
+                    : tr('Test connection')}
               </Button>
               <Button variant="outline" onClick={disconnect}>
                 <Unplug />
-                {busy ? 'Cancel' : 'Disconnect'}
+                {busy ? tr('Cancel') : tr('Disconnect')}
               </Button>
             </div>
           </form>
@@ -148,35 +185,37 @@ export function Component() {
               <strong>
                 {c.error.status || ''} {c.error.code}
               </strong>
-              <div>{c.error.message}</div>
+              <div>{label(c.error.message)}</div>
             </Alert>
           )}
         </Card>
         <Card className="settings-panel details">
-          <h2>Connection details</h2>
+          <h2>{tr('Connection details')}</h2>
           <div role="status" aria-live="polite">
             <StatusBadge status={c.status} />
           </div>
           <Separator />
           <dl>
-            <dt>Request mode</dt>
-            <dd>{c.mode}</dd>
-            <dt>Effective target</dt>
+            <dt>{tr('Request mode')}</dt>
+            <dd>{label(c.mode)}</dd>
+            <dt>{tr('Effective target')}</dt>
             <dd>
               <code>{effectiveTarget(c)}</code>
             </dd>
-            <dt>Last verified</dt>
-            <dd>{c.verifiedAt ? formatTime(c.verifiedAt) : 'Not verified'}</dd>
+            <dt>{tr('Last verified')}</dt>
+            <dd>{c.verifiedAt ? formatTime(c.verifiedAt, locale) : tr('Not verified')}</dd>
             {c.requestID && (
               <>
-                <dt>Request ID</dt>
+                <dt>{tr('Request ID')}</dt>
                 <dd>
                   <code>{c.requestID}</code>
                 </dd>
               </>
             )}
           </dl>
-          <p>Each test makes one read-only request. Connection status reflects the last test.</p>
+          <p>
+            {tr('Each test makes one read-only request. Connection status reflects the last test.')}
+          </p>
         </Card>
       </div>
       <Dialog.Root open={prompt} onOpenChange={setPrompt}>
@@ -186,15 +225,16 @@ export function Component() {
             addressInput.current?.focus()
           }}
         >
-          <Dialog.Title>Use a direct connection?</Dialog.Title>
+          <Dialog.Title>{tr('Use a direct connection?')}</Dialog.Title>
           <Dialog.Description className="my-4">
-            Future tests will send your Owner token directly to <strong>{draft?.address}</strong>.
-            Only continue if you trust this service and its cross-origin policy.
+            {tr('Future tests will send your Owner token directly to')}{' '}
+            <strong>{draft?.address}</strong>
+            {tr('. Only continue if you trust this service and its cross-origin policy.')}
           </Dialog.Description>
           <div className="actions">
-            <Button onClick={save}>Confirm address</Button>
+            <Button onClick={save}>{tr('Confirm address')}</Button>
             <Dialog.Close asChild>
-              <Button variant="outline">Cancel</Button>
+              <Button variant="outline">{tr('Cancel')}</Button>
             </Dialog.Close>
           </div>
         </DialogContent>

@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import { createBrowserRouter, Link, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { FileQuestion } from 'lucide-react'
 import { ConsoleLayout } from '@/layouts/console-layout'
@@ -8,6 +9,20 @@ export function PageError() {
   const location = useLocation()
   return (
     <ErrorState retry={() => void navigate(location, { replace: true, state: location.state })} />
+  )
+}
+function NotFound() {
+  const { tr } = useLocale()
+  return (
+    <EmptyState
+      icon={FileQuestion}
+      title={tr('404 · Page not found')}
+      description={tr('This address does not match a console page.')}
+    >
+      <Link to="/overview" className="button outline-btn">
+        {tr('Back to Overview')}
+      </Link>
+    </EmptyState>
   )
 }
 const views = {
@@ -34,17 +49,7 @@ export const routes = [
       { path: 'settings', lazy: () => import('@/pages/settings'), ErrorBoundary: PageError },
       {
         path: '*',
-        element: (
-          <EmptyState
-            icon={FileQuestion}
-            title="404 · Page not found"
-            description="This address does not match a console page."
-          >
-            <Link to="/overview" className="button outline-btn">
-              Back to Overview
-            </Link>
-          </EmptyState>
-        ),
+        element: <NotFound />,
       },
     ],
   },

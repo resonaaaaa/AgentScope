@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient, useQuery } from '@tanstack/react-query'
 import { Button, Card } from '@/components/ui'
@@ -7,6 +8,7 @@ import { subscribe } from '@/api/task-events'
 import type { Session } from './index'
 import { Stamp, Problem } from './shared'
 export function Events({ api, id, session }: Session & { id: string }) {
+  const { tr, label, locale } = useLocale()
   const cache = useQueryClient()
   const [state, set] = useState<{ value: string; error?: unknown }>({ value: 'Reading history' })
   const [items, show] = useState<TaskEvent[]>([])
@@ -41,12 +43,14 @@ export function Events({ api, id, session }: Session & { id: string }) {
   return (
     <Card>
       <div className="task-bar !px-0 !pt-0">
-        <h2>Events</h2>
+        <h2>{tr('Events')}</h2>
         <div className="cluster">
-          <p aria-live="polite">{state.value}</p>
+          <p aria-live="polite">
+            {locale === 'zh-CN' && state.value === 'Live' ? tr('Streaming') : label(state.value)}
+          </p>
           {state.value !== 'Settled' && (
             <Button variant="outline" onClick={() => retry.current?.()}>
-              Reconnect
+              {tr('Reconnect')}
             </Button>
           )}
         </div>
@@ -59,10 +63,10 @@ export function Events({ api, id, session }: Session & { id: string }) {
             disabled={after === 0}
             onClick={() => page(Math.max(0, (after ?? items[0]!.sequence - 1) - 100))}
           >
-            Earlier events
+            {tr('Earlier events')}
           </Button>
           <Button variant="outline" disabled={after === null} onClick={() => page(null)}>
-            Latest
+            {tr('Latest')}
           </Button>
         </div>
       )}
@@ -71,7 +75,7 @@ export function Events({ api, id, session }: Session & { id: string }) {
         {rows.map((e) => (
           <li className="task-event" key={e.event_id}>
             <code>#{e.sequence}</code>
-            <strong>{e.event_type}</strong>
+            <strong>{label(e.event_type)}</strong>
             <Stamp at={e.created_at} />
           </li>
         ))}

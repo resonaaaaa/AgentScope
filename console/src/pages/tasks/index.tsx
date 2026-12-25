@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import { Create } from './commands'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { RefreshCw, ListFilter } from 'lucide-react'
@@ -13,16 +14,23 @@ import { Detail } from './detail'
 
 export type Session = { api: OwnerAPI; session: number }
 export function Component() {
+  const { tr } = useLocale()
   const { taskID } = useParams()
   const { api, session } = useConnection()
   if (!api)
     return (
       <>
-        <PageHeader title="Tasks" description="Manage task execution and inspect attempts." />
+        <PageHeader
+          title={tr('Tasks')}
+          description={tr('Manage task execution and inspect attempts.')}
+        />
         <Card>
-          <EmptyState title="Connect a runtime" description="Verify Owner access to load tasks.">
+          <EmptyState
+            title={tr('Connect a runtime')}
+            description={tr('Verify Owner access to load tasks.')}
+          >
             <Link to="/settings" className="button primary">
-              Open settings
+              {tr('Open settings')}
             </Link>
           </EmptyState>
         </Card>
@@ -35,6 +43,7 @@ export function Component() {
   )
 }
 function List({ api, session }: Session) {
+  const { tr, label } = useLocale()
   const [q, set] = useSearchParams()
   const { state } = useLocation()
   const stack: string[] = state?.session === session ? (state.stack ?? []) : []
@@ -54,13 +63,13 @@ function List({ api, session }: Session) {
   return (
     <>
       <PageHeader
-        title="Tasks"
-        description="Manage task execution and inspect attempts."
+        title={tr('Tasks')}
+        description={tr('Manage task execution and inspect attempts.')}
         action={
           <div className="cluster">
             <Button variant="outline" busy={query.isFetching} onClick={() => void query.refetch()}>
               <RefreshCw />
-              Refresh
+              {tr('Refresh')}
             </Button>
             <Create api={api} session={session} back={back} />
           </div>
@@ -69,22 +78,24 @@ function List({ api, session }: Session) {
       <Card className="task-panel">
         <div className="task-tools">
           <label>
-            Status
+            {tr('Status')}
             <Select
-              aria-label="Status"
+              aria-label={tr('Status')}
               value={params.status}
               onChange={(e) => change('status', e.target.value)}
             >
-              <option value="">All statuses</option>
+              <option value="">{tr('All statuses')}</option>
               {statuses.map((v) => (
-                <option key={v}>{v}</option>
+                <option key={v} value={v}>
+                  {label(v)}
+                </option>
               ))}
             </Select>
           </label>
           <label>
-            Page size
+            {tr('Page size')}
             <Select
-              aria-label="Page size"
+              aria-label={tr('Page size')}
               value={params.limit}
               onChange={(e) => change('limit', e.target.value)}
             >
@@ -94,25 +105,25 @@ function List({ api, session }: Session) {
             </Select>
           </label>
           <Button variant="ghost" onClick={() => set({}, { state: null })}>
-            Reset filters
+            {tr('Reset filters')}
           </Button>
         </div>
         <details className="filters" open={['agent', 'from', 'to', 'sort'].some((k) => q.has(k))}>
           <summary>
-            <ListFilter size={16} /> Filter and sort this page
+            <ListFilter size={16} /> {tr('Filter and sort this page')}
           </summary>
           <div className="task-tools">
             <label>
-              Agent type
+              {tr('Agent type')}
               <Input
-                placeholder="Exact match"
+                placeholder={tr('Exact match')}
                 value={q.get('agent') ?? ''}
                 onChange={(e) => change('agent', e.target.value)}
               />
             </label>
             {['from', 'to'].map((k) => (
               <label key={k}>
-                {k === 'from' ? 'Created from' : 'Before'}
+                {k === 'from' ? tr('Created from') : tr('Before')}
                 <Input
                   type="datetime-local"
                   value={q.get(k) ?? ''}
@@ -121,11 +132,11 @@ function List({ api, session }: Session) {
               </label>
             ))}
             <label>
-              Sort this page
+              {tr('Sort this page')}
               <Select value={q.get('sort') ?? ''} onChange={(e) => change('sort', e.target.value)}>
-                <option value="">Newest first</option>
-                <option value="oldest">Oldest first</option>
-                <option value="attempts">Most attempts</option>
+                <option value="">{tr('Newest first')}</option>
+                <option value="oldest">{tr('Oldest first')}</option>
+                <option value="attempts">{tr('Most attempts')}</option>
               </Select>
             </label>
           </div>
@@ -136,13 +147,13 @@ function List({ api, session }: Session) {
           <>
             <div className="task-bar">
               <p>
-                Matched on this page{' '}
+                {tr('Matched on this page')}{' '}
                 <strong>
                   {items.length} / {rows.length}
                 </strong>
               </p>
               <small>
-                Updated <Stamp at={new Date(query.dataUpdatedAt).toISOString()} />
+                {tr('Updated')} <Stamp at={new Date(query.dataUpdatedAt).toISOString()} />
               </small>
             </div>
             {items.length ? (
@@ -151,13 +162,13 @@ function List({ api, session }: Session) {
               <EmptyState
                 title={
                   !rows.length && !params.status && !params.cursor
-                    ? 'No tasks yet'
-                    : 'No matching tasks on this page'
+                    ? tr('No tasks yet')
+                    : tr('No matching tasks on this page')
                 }
                 description={
                   rows.length
-                    ? 'Adjust local filters or move to another page.'
-                    : 'Create a task or reset filters to see more.'
+                    ? tr('Adjust local filters or move to another page.')
+                    : tr('Create a task or reset filters to see more.')
                 }
               />
             )}
@@ -169,14 +180,14 @@ function List({ api, session }: Session) {
             disabled={!params.cursor}
             onClick={() => change('cursor', stack.at(-1) ?? '', stack.slice(0, -1))}
           >
-            {params.cursor && !stack.length ? 'First page' : 'Previous'}
+            {params.cursor && !stack.length ? tr('First page') : tr('Previous')}
           </Button>
           <Button
             variant="outline"
             disabled={!query.data?.next_cursor}
             onClick={() => change('cursor', query.data!.next_cursor!, [...stack, params.cursor])}
           >
-            Next
+            {tr('Next')}
           </Button>
         </div>
       </Card>

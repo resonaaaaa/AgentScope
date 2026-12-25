@@ -1,10 +1,12 @@
+import { useLocale } from '@/i18n'
 import { ChartNoAxesColumn, CircleAlert, type LucideIcon } from 'lucide-react'
 import { Button, Card, Skeleton } from '@/components/ui'
 import type { ReactNode } from 'react'
 export function LoadingState() {
+  const { tr } = useLocale()
   return (
     <div role="status" className="space-y-4">
-      <span className="sr-only">Loading page</span>
+      <span className="sr-only">{tr('Loading page')}</span>
       <Skeleton className="w-52 h-9" />
       <Skeleton className="h-56" />
     </div>
@@ -33,15 +35,16 @@ export function EmptyState({
   )
 }
 export function ErrorState({ retry }: { retry: () => void }) {
+  const { tr } = useLocale()
   return (
     <Card role="alert">
       <EmptyState
         icon={CircleAlert}
-        title="This page could not load"
-        description="Try again or open Settings to check your connection."
+        title={tr('This page could not load')}
+        description={tr('Try again or open Settings to check your connection.')}
       >
         <Button variant="outline" onClick={retry}>
-          Try again
+          {tr('Try again')}
         </Button>
       </EmptyState>
     </Card>

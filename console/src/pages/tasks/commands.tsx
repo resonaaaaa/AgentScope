@@ -1,3 +1,4 @@
+import { useLocale } from '@/i18n'
 import { useState, useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
@@ -10,8 +11,7 @@ import type { Session } from './index'
 import { example, freeze, replayable, type Draft } from './definition'
 import { Problem } from './shared'
 import { newest } from './filters'
-const warning =
-  'The task may already exist. Closing loses this request key. Check the list before creating another task.'
+
 function useCommand() {
   const [busy, setBusy] = useState(false)
   const active = useRef<AbortController | null>(null)
@@ -33,9 +33,13 @@ function useCommand() {
   }
 }
 export function Create({ api, session, back }: Session & { back: object }) {
+  const { tr, label } = useLocale()
   const cache = useQueryClient(),
     navigate = useNavigate()
   const [open, setOpen] = useState(false)
+  const warning = tr(
+    'The task may already exist. Closing loses this request key. Check the list before creating another task.',
+  )
   const [draft, setDraft] = useState(example)
   const [pending, setPending] = useState<ReturnType<typeof freeze>>()
   const [error, setError] = useState<unknown>()
@@ -63,7 +67,9 @@ export function Create({ api, session, back }: Session & { back: object }) {
     if (
       edited &&
       !window.confirm(
-        'This edit creates a new task. Check the list for the previous request first. Continue?',
+        tr(
+          'This edit creates a new task. Check the list for the previous request first. Continue?',
+        ),
       )
     )
       return
@@ -71,12 +77,12 @@ export function Create({ api, session, back }: Session & { back: object }) {
     try {
       request = pending && !edited ? pending : freeze(draft)
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : 'Invalid definition')
+      setNotice(e instanceof Error ? e.message : tr('Invalid definition'))
       return
     }
     if (!replayable(request)) {
       setNotice(
-        'The 24-hour retry window expired. Check the task list before creating another task.',
+        tr('The 24-hour retry window expired. Check the task list before creating another task.'),
       )
       return
     }
@@ -90,7 +96,11 @@ export function Create({ api, session, back }: Session & { back: object }) {
         void cache.invalidateQueries({ queryKey: ['tasks', session] })
         setPending(undefined)
         setOpen(false)
-        toast(res.status === 201 ? 'Task created' : 'Existing task found · showing current status')
+        toast(
+          res.status === 201
+            ? tr('Task created')
+            : tr('Existing task found · showing current status'),
+        )
         void navigate('/tasks/' + encodeURIComponent(res.data.task_id), { state: back })
       } catch (e) {
         if (signal.aborted || api.signal.aborted) return
@@ -124,13 +134,13 @@ export function Create({ api, session, back }: Session & { back: object }) {
       <Dialog.Trigger asChild>
         <Button>
           <Plus />
-          Create task
+          {tr('Create task')}
         </Button>
       </Dialog.Trigger>
       <DialogContent className="editor">
-        <Dialog.Title>Create task</Dialog.Title>
+        <Dialog.Title>{tr('Create task')}</Dialog.Title>
         <Dialog.Description>
-          Edit the echo example. The scheduler selects a matching worker.
+          {tr('Edit the echo example. The scheduler selects a matching worker.')}
         </Dialog.Description>
         <form
           autoComplete="off"
@@ -141,46 +151,46 @@ export function Create({ api, session, back }: Session & { back: object }) {
         >
           <fieldset disabled={busy}>
             <div className="editor-row">
-              {field('type', 'Agent type')}
-              {field('version', 'Agent version')}
-              {field('schema', 'Schema')}
+              {field('type', tr('Agent type'))}
+              {field('version', tr('Agent version'))}
+              {field('schema', tr('Schema'))}
             </div>
-            {field('input', 'Input JSON', 'json')}
-            {field('config', 'Config JSON', 'json')}
-            <h3>Execution policy</h3>
+            {field('input', tr('Input JSON'), 'json')}
+            {field('config', tr('Config JSON'), 'json')}
+            <h3>{tr('Execution policy')}</h3>
             <div className="editor-row">
-              {field('priority', 'Priority', 'number')}
-              {field('attempts', 'Max attempts', 'number')}
-              {field('timeout', 'Timeout (s)', 'number')}
+              {field('priority', tr('Priority'), 'number')}
+              {field('attempts', tr('Max attempts'), 'number')}
+              {field('timeout', tr('Timeout (s)'), 'number')}
             </div>
             {field(
               'deadline',
-              'Deadline · optional · ' + Intl.DateTimeFormat().resolvedOptions().timeZone,
+              tr('Deadline · optional · ') + Intl.DateTimeFormat().resolvedOptions().timeZone,
               'datetime-local',
             )}
           </fieldset>
-          {notice && <Alert>{notice}</Alert>}
+          {notice && <Alert>{label(notice)}</Alert>}
           <Problem error={error} />
           {pending && (
             <Alert>
               {edited
-                ? 'Edits will submit a new task with a new key.'
-                : 'Retry sends the original request with the same key. '}
+                ? tr('Edits will submit a new task with a new key.')
+                : tr('Retry sends the original request with the same key. ')}
               {warning}
             </Alert>
           )}
           <div className="cluster justify-end">
             <Dialog.Close asChild>
               <Button variant="outline" disabled={busy}>
-                Close form
+                {tr('Close form')}
               </Button>
             </Dialog.Close>
             <Button busy={busy} type="submit">
               {pending && !edited
-                ? 'Retry original request'
+                ? tr('Retry original request')
                 : edited
-                  ? 'Create new task'
-                  : 'Confirm creation'}
+                  ? tr('Create new task')
+                  : tr('Confirm creation')}
             </Button>
           </div>
         </form>
@@ -194,6 +204,7 @@ export function Cancel({
   task,
   reload,
 }: Session & { task: Task; reload: () => void }) {
+  const { tr, label } = useLocale()
   const cache = useQueryClient()
   const { busy, submit } = useCommand()
   const [open, set] = useState(false)
@@ -208,7 +219,7 @@ export function Cancel({
         cache.setQueryData<Task>(resourceKey('task', session, { taskID: task.task_id }), (old) =>
           old ? newest(old, { ...old, ...updated }) : undefined,
         )
-        toast('Runtime returned ' + updated.status)
+        toast(tr('Runtime returned ') + label(updated.status))
         set(false)
       } catch (e) {
         if (!signal.aborted && !api.signal.aborted) setError(e)
@@ -231,23 +242,25 @@ export function Cancel({
       }}
     >
       <Dialog.Trigger asChild>
-        <Button variant="outline">Cancel task</Button>
+        <Button variant="outline">{tr('Cancel task')}</Button>
       </Dialog.Trigger>
       <DialogContent>
-        <Dialog.Title>Cancel this task?</Dialog.Title>
+        <Dialog.Title>{tr('Cancel this task?')}</Dialog.Title>
         <Dialog.Description>
-          Task {task.task_id} may already have performed external actions. A running task may finish
-          before cancellation.
+          {tr(
+            'Task {id} may already have performed external actions. A running task may finish before cancellation.',
+            { id: task.task_id },
+          )}
         </Dialog.Description>
         <Problem error={error} />
         <div className="cluster justify-end mt-5">
           <Dialog.Close asChild>
             <Button variant="outline" disabled={busy}>
-              Keep task
+              {tr('Keep task')}
             </Button>
           </Dialog.Close>
           <Button busy={busy} onClick={cancel}>
-            Confirm cancellation
+            {tr('Confirm cancellation')}
           </Button>
         </div>
       </DialogContent>

@@ -72,3 +72,35 @@ dd code {
     flex: auto;
   }
 }
+
+.language-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+  padding-block: 18px;
+}
+.language-setting label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  margin: 0;
+}
+.language-setting svg {
+  color: var(--accent);
+  width: 19px;
+}
+.language-setting p {
+  margin-top: 4px;
+}
+.language-setting select {
+  width: 190px;
+}
+@media (max-width: 580px) {
+  .language-setting select {
+    width: 100%;
+  }
+}
