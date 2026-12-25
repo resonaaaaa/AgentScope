@@ -1,5 +1,16 @@
 # Console 使用的 Runtime 契约
 
+## M5.5 Observability（系统健康、快照与指标趋势）
+
+依据 [观测领域模型](../runtime/domain/observability.go)、[观测服务](../runtime/application/observability.go)、[Prometheus 适配器](../runtime/infrastructure/prometheus/client.go) 与 [管理路由](../runtime/transport/http/admin.go)。前端使用通用 Operator 探测（先查 `GET /v1/admin/session`，仅当返回 `404 not_found` 时回退 `/v1/admin/worker-summary`，401/403 不回退）。
+
+| 端点 | 所需权限 | 调用约定 |
+|---|---|---|
+| `GET /v1/admin/session` | 任意已认证 Operator | 返回 `operator_id` 与 `permissions`，作为通用管理会话探测入口。 |
+| `GET /v1/admin/observability/health` | `observability:read` | 返回 `observed_at`、`instance_id`、`deployment_env`、分项组件健康（`runtime_live`/`runtime_ready`/`mysql`/`dispatcher`/`worker_pool`/`metrics`）与本实例 `dispatcher` 进度。 |
+| `GET /v1/admin/observability/snapshot` | `observability:read` | 短只读快照返回同一数据库时间下的 `worker_pool` 槽位利用率与 `outbox` 分组积压（`pending`/`claimed`/`failed`/`undelivered_total`/`oldest_pending_age_seconds`）。 |
+| `GET /v1/admin/observability/metrics` | `observability:read` | 仅接受固定枚举 `group`（`tasks`/`attempts`/`workers`/`outbox`/`sse`）与 `window`（`15m`/`1h`/`6h`/`24h`），禁止任意 PromQL。缺失采样点以 `null` 表示；上游未配置或不可达返回 `503 metrics_not_configured` / `metrics_unavailable`。 |
+
 ## M5.4 Execution Explorer（只读执行探索器）
 
 依据 [执行领域模型](../runtime/domain/execution.go)、[执行用例](../runtime/application/execution.go)、[录制读取器](../runtime/infrastructure/recording/reader.go) 与 [执行路由](../runtime/transport/http/execution.go)。所有接口均走 Owner Bearer 鉴权，复用 [OwnerAPI](src/api/tasks.ts) 扩展（见 [executions.ts](src/api/executions.ts)）。纯 Operator 凭证不能访问录制与执行探索器接口。

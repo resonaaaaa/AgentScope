@@ -25,30 +25,46 @@ const sampleWorker = {
 }
 
 describe('worker admin API', () => {
-  it('probes operator via /v1/admin/worker-summary', async () => {
+  it('probes operator via /v1/admin/session first and falls back to /v1/admin/worker-summary only on 404', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       jsonResponse({
-        observed_at: '2026-12-25T10:01:05Z',
-        total: 1,
-        active: 1,
-        idle: 0,
-        busy: 1,
-        draining: 0,
-        unavailable: 0,
-        permissions: ['workers:read', 'workers:drain'],
+        operator_id: 'ops-viewer',
+        permissions: ['workers:read', 'observability:read'],
       }),
     )
     const ac = new AbortController()
     const res = await probeOperator({ origin: 'http://localhost:8080', token: 'op-tok', signal: ac.signal })
     expect(res.requestID).toBe('req-admin-1')
-    expect(res.summary.permissions).toEqual(['workers:read', 'workers:drain'])
+    expect(res.summary.permissions).toEqual(['workers:read', 'observability:read'])
     expect(fetchMock).toHaveBeenCalledWith(
-      'http://localhost:8080/v1/admin/worker-summary',
+      'http://localhost:8080/v1/admin/session',
       expect.objectContaining({
         method: 'GET',
         headers: expect.objectContaining({ Authorization: 'Bearer op-tok' }),
       }),
     )
+
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ error: 'not_found' }, 404))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          observed_at: '2026-12-25T10:01:05Z',
+          total: 1,
+          active: 1,
+          idle: 0,
+          busy: 1,
+          draining: 0,
+          unavailable: 0,
+          permissions: ['workers:read', 'workers:drain'],
+        }),
+      )
+    const legacy = await probeOperator({ origin: 'http://localhost:8080', token: 'op-tok', signal: ac.signal })
+    expect(legacy.summary.permissions).toEqual(['workers:read', 'workers:drain'])
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'unauthorized' }, 401))
+    await expect(
+      probeOperator({ origin: 'http://localhost:8080', token: 'bad-tok', signal: ac.signal }),
+    ).rejects.toMatchObject({ status: 401 })
     fetchMock.mockRestore()
   })
 

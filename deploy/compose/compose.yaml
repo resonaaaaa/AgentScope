@@ -1,0 +1,162 @@
+name: agentscope-demo
+
+services:
+  mysql:
+    image: mysql:8.0.40
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_MIGRATOR_PASSWORD: ${MYSQL_MIGRATOR_PASSWORD}
+      MYSQL_RUNTIME_PASSWORD: ${MYSQL_RUNTIME_PASSWORD}
+      MYSQL_WORKER_PASSWORD: ${MYSQL_WORKER_PASSWORD}
+      MYSQL_REC_READ_PASSWORD: ${MYSQL_REC_READ_PASSWORD}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/01-init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  runtime-migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/build/Dockerfile.runtime
+    command: ["-migrate"]
+    environment:
+      AGENTSCOPE_RUNTIME_DSN: "as_migrator:${MYSQL_MIGRATOR_PASSWORD}@tcp(mysql:3306)/agentscope_runtime"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
+  worker-migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/build/Dockerfile.worker
+    command: ["-migrate"]
+    environment:
+      AGENTSCOPE_RECORDING_DSN: "as_migrator:${MYSQL_MIGRATOR_PASSWORD}@tcp(mysql:3306)/agentscope_recording"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: "no"
+
+  runtime:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/build/Dockerfile.runtime
+    command: ["-listen", "0.0.0.0:8080"]
+    environment:
+      AGENTSCOPE_DEPLOYMENT_ENV: ${AGENTSCOPE_DEPLOYMENT_ENV:-compose-demo}
+      AGENTSCOPE_RUNTIME_DSN: "as_runtime:${MYSQL_RUNTIME_PASSWORD}@tcp(mysql:3306)/agentscope_runtime"
+      AGENTSCOPE_RECORDING_READ_DSN: "as_recread:${MYSQL_REC_READ_PASSWORD}@tcp(mysql:3306)/agentscope_recording"
+      AGENTSCOPE_RUNTIME_TOKENS: '{"${OWNER_TOKEN_A}":"team-a","${OWNER_TOKEN_B}":"team-b"}'
+      AGENTSCOPE_WORKER_TOKENS: '{"${WORKER_TOKEN_A}":"worker-a","${WORKER_TOKEN_B}":"worker-b"}'
+      AGENTSCOPE_OPERATOR_TOKENS: '{"${OPERATOR_OBS_TOKEN}":{"operator_id":"ops-observer","permissions":["observability:read"]},"${OPERATOR_ADMIN_TOKEN}":{"operator_id":"ops-admin","permissions":["workers:read","workers:drain","observability:read"]}}'
+      AGENTSCOPE_EXECUTION_PREVIEW_ENABLED: ${AGENTSCOPE_EXECUTION_PREVIEW_ENABLED:-false}
+      AGENTSCOPE_PROMETHEUS_URL: ${AGENTSCOPE_PROMETHEUS_URL:-http://prometheus:9090}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+    depends_on:
+      runtime-migrate:
+        condition: service_completed_successfully
+      worker-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  worker-a:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/build/Dockerfile.worker
+    command: ["-runtime", "http://runtime:8080", "-concurrency", "2", "-shutdown-grace", "30s"]
+    environment:
+      AGENTSCOPE_DEPLOYMENT_ENV: ${AGENTSCOPE_DEPLOYMENT_ENV:-compose-demo}
+      AGENTSCOPE_WORKER_TOKEN: ${WORKER_TOKEN_A}
+      AGENTSCOPE_RECORDING_DSN: "as_worker:${MYSQL_WORKER_PASSWORD}@tcp(mysql:3306)/agentscope_recording"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+    depends_on:
+      runtime:
+        condition: service_healthy
+
+  worker-b:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/build/Dockerfile.worker
+    command: ["-runtime", "http://runtime:8080", "-concurrency", "2", "-shutdown-grace", "30s"]
+    environment:
+      AGENTSCOPE_DEPLOYMENT_ENV: ${AGENTSCOPE_DEPLOYMENT_ENV:-compose-demo}
+      AGENTSCOPE_WORKER_TOKEN: ${WORKER_TOKEN_B}
+      AGENTSCOPE_RECORDING_DSN: "as_worker:${MYSQL_WORKER_PASSWORD}@tcp(mysql:3306)/agentscope_recording"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+    depends_on:
+      runtime:
+        condition: service_healthy
+
+  console:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/build/Dockerfile.console
+      args:
+        VITE_TRACE_VIEWER_URL_TEMPLATE: ${VITE_TRACE_VIEWER_URL_TEMPLATE:-}
+    ports:
+      - "127.0.0.1:${CONSOLE_PORT:-8088}:8080"
+    depends_on:
+      runtime:
+        condition: service_healthy
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    profiles: ["observability"]
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo_data:/var/tempo
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    profiles: ["observability"]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel/otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      - tempo
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: ["observability"]
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=24h"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prom_data:/prometheus
+    depends_on:
+      - otel-collector
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    profiles: ["observability"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - tempo
+
+volumes:
+  mysql_data:
+  prom_data:
+  tempo_data:
+  grafana_data:

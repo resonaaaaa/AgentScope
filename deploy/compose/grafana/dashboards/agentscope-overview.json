@@ -1,0 +1,78 @@
+{
+  "uid": "agentscope-overview",
+  "title": "AgentScope Runtime & Delivery Overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Task Terminal Throughput (tasks/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "agentscope-prometheus" },
+      "targets": [
+        {
+          "expr": "agentscope:tasks_terminal_throughput:rate1m",
+          "legendFormat": "terminal/s"
+        },
+        {
+          "expr": "sum(rate(agentscope_tasks_created_total[1m]))",
+          "legendFormat": "created/s"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Attempt Duration P50 / P95 (s)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "agentscope-prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(agentscope_attempt_duration_seconds_bucket[1m])))",
+          "legendFormat": "P50"
+        },
+        {
+          "expr": "agentscope:attempt_duration_seconds:p95_1m",
+          "legendFormat": "P95"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Outbox Pending & Oldest Age",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "agentscope-prometheus" },
+      "targets": [
+        {
+          "expr": "agentscope:outbox_pending:max",
+          "legendFormat": "pending"
+        },
+        {
+          "expr": "agentscope:outbox_oldest_pending_age_seconds:max",
+          "legendFormat": "oldest age (s)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "SSE Active Connections & Events",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "agentscope-prometheus" },
+      "targets": [
+        {
+          "expr": "agentscope:sse_active:sum",
+          "legendFormat": "active streams"
+        },
+        {
+          "expr": "sum(rate(agentscope_sse_events_total[1m]))",
+          "legendFormat": "events/s"
+        }
+      ]
+    }
+  ]
+}

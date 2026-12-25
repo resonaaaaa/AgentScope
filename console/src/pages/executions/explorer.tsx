@@ -210,6 +210,12 @@ export function ExecutionExplorer({
         <Link className="button outline-btn" to={`/tasks/${encodeURIComponent(taskID)}`}>
           {tr('Task details')}
         </Link>
+        <Link
+          className="button outline-btn"
+          to={`/observability?task=${encodeURIComponent(taskID)}${selectedAttempt ? `&attempt=${encodeURIComponent(selectedAttempt.attempt_id)}` : ''}`}
+        >
+          {tr('Inspect in Observability')}
+        </Link>
       </div>
 
       <PageHeader

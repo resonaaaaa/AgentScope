@@ -83,10 +83,13 @@ export class TestRuntime {
         Object.fromEntries(this.workers.map((token, i) => [token, this.workerIDs[i]])),
       ),
       AGENTSCOPE_OPERATOR_TOKENS: JSON.stringify({
-        [this.operatorRead]: { operator_id: 'e2e-viewer', permissions: ['workers:read'] },
+        [this.operatorRead]: {
+          operator_id: 'e2e-viewer',
+          permissions: ['workers:read', 'observability:read'],
+        },
         [this.operatorDrain]: {
           operator_id: 'e2e-admin',
-          permissions: ['workers:read', 'workers:drain'],
+          permissions: ['workers:read', 'workers:drain', 'observability:read'],
         },
       }),
     }

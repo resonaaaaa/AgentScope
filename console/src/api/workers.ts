@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { getJSON, invalid, type Transport } from './client'
-import { cancelled } from './errors'
+import { APIError, cancelled } from './errors'
+import { adminSessionSchema, observabilityEndpoints } from './observability'
 
 const str = z.string().min(1)
 const count = z.number().int().nonnegative()
@@ -123,12 +124,22 @@ function workerPath(id: string): `/admin/workers/${string}` {
 }
 
 export async function probeOperator(transport: Transport) {
-  const { data, requestID } = await getJSON(
-    transport,
-    '/admin/worker-summary',
-    workerPoolSummarySchema,
-  )
-  return { requestID, summary: data }
+  try {
+    const { data, requestID } = await getJSON(transport, '/admin/session', adminSessionSchema)
+    return { requestID, summary: { permissions: data.permissions } }
+  } catch (err) {
+    // Only fall back to legacy /admin/worker-summary when /admin/session is absent (404).
+    // Never fall back on 401 or 403.
+    if (err instanceof APIError && err.status === 404 && err.code === 'not_found') {
+      const { data, requestID } = await getJSON(
+        transport,
+        '/admin/worker-summary',
+        workerPoolSummarySchema,
+      )
+      return { requestID, summary: { permissions: data.permissions } }
+    }
+    throw err
+  }
 }
 
 export function adminAPI(base: Transport, unauthorized: () => void) {
@@ -148,6 +159,7 @@ export function adminAPI(base: Transport, unauthorized: () => void) {
 
   return {
     signal: base.signal,
+    ...observabilityEndpoints(call),
     summary: (s?: AbortSignal) =>
       call(s, async (t) => (await getJSON(t, '/admin/worker-summary', workerPoolSummarySchema)).data),
     listWorkers: (params: WorkerListParams, s?: AbortSignal) =>

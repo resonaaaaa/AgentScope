@@ -1,0 +1,34 @@
+groups:
+  - name: agentscope_runtime_rules
+    interval: 5s
+    rules:
+      # Safe terminal throughput: missing failure or cancellation series never collapses the sum.
+      - record: agentscope:tasks_terminal_throughput:rate1m
+        expr: sum(rate({__name__=~"agentscope_tasks_(completed|failed|cancelled)_total"}[1m]))
+
+      # Safe 15m success rate: completed / (completed + failed), cancellation excluded.
+      # All succeeded -> 1.0, all failed -> 0.0, cancel-only or zero denominator -> NaN / empty.
+      - record: agentscope:tasks_success_rate:15m
+        expr: >
+          (sum(increase(agentscope_tasks_completed_total[15m])) or (0 * sum(increase(agentscope_tasks_failed_total[15m]))))
+          /
+          (
+            (sum(increase(agentscope_tasks_completed_total[15m])) or (0 * sum(increase(agentscope_tasks_failed_total[15m]))))
+            +
+            (sum(increase(agentscope_tasks_failed_total[15m])) or (0 * sum(increase(agentscope_tasks_completed_total[15m]))))
+          )
+
+      - record: agentscope:tasks_pending:max
+        expr: max(agentscope_tasks_pending)
+
+      - record: agentscope:attempt_duration_seconds:p95_1m
+        expr: histogram_quantile(0.95, sum by (le) (rate(agentscope_attempt_duration_seconds_bucket[1m])))
+
+      - record: agentscope:outbox_pending:max
+        expr: max(agentscope_outbox_pending)
+
+      - record: agentscope:outbox_oldest_pending_age_seconds:max
+        expr: max(agentscope_outbox_oldest_pending_age_seconds)
+
+      - record: agentscope:sse_active:sum
+        expr: sum(agentscope_sse_active)

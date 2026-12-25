@@ -1,0 +1,14 @@
+FROM node:24.22.1-alpine AS builder
+WORKDIR /src/console
+RUN corepack enable && corepack prepare pnpm@10.30.3 --activate
+COPY console/package.json console/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY console/ ./
+ARG VITE_TRACE_VIEWER_URL_TEMPLATE=""
+ENV VITE_TRACE_VIEWER_URL_TEMPLATE=${VITE_TRACE_VIEWER_URL_TEMPLATE}
+RUN pnpm build
+
+FROM nginx:1.27.4-alpine
+COPY deploy/compose/proxy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /src/console/dist /usr/share/nginx/html
+EXPOSE 8080

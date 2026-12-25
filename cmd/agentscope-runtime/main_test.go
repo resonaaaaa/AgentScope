@@ -21,22 +21,26 @@ func TestParseOperatorTokens(t *testing.T) {
 		}
 	})
 
-	t.Run("valid read and drain operators", func(t *testing.T) {
+	t.Run("valid read, drain, and observability-only operators", func(t *testing.T) {
 		raw := `{
 			"op-read": {"operator_id": "ops-viewer", "permissions": ["workers:read"]},
-			"op-admin": {"operator_id": "ops-admin", "permissions": ["workers:read", "workers:drain"]}
+			"op-obs": {"operator_id": "ops-obs", "permissions": ["observability:read"]},
+			"op-admin": {"operator_id": "ops-admin", "permissions": ["workers:read", "workers:drain", "observability:read"]}
 		}`
 		ops, err := parseOperatorTokens(raw, owners, workers)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if len(ops) != 2 {
-			t.Fatalf("expected 2 operators, got %d", len(ops))
+		if len(ops) != 3 {
+			t.Fatalf("expected 3 operators, got %d", len(ops))
+		}
+		if !ops["op-obs"].HasPermission(d.PermissionObservabilityRead) || ops["op-obs"].HasPermission(d.PermissionWorkersRead) {
+			t.Fatalf("unexpected obs permissions: %+v", ops["op-obs"])
 		}
 		if !ops["op-read"].HasPermission(d.PermissionWorkersRead) || ops["op-read"].HasPermission(d.PermissionWorkersDrain) {
 			t.Fatalf("unexpected read permissions: %+v", ops["op-read"])
 		}
-		if !ops["op-admin"].HasPermission(d.PermissionWorkersRead) || !ops["op-admin"].HasPermission(d.PermissionWorkersDrain) {
+		if !ops["op-admin"].HasPermission(d.PermissionWorkersRead) || !ops["op-admin"].HasPermission(d.PermissionWorkersDrain) || !ops["op-admin"].HasPermission(d.PermissionObservabilityRead) {
 			t.Fatalf("unexpected admin permissions: %+v", ops["op-admin"])
 		}
 	})

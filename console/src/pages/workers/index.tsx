@@ -46,6 +46,26 @@ export function Component() {
     )
   }
 
+  if (!admin.permissions.includes('workers:read')) {
+    return (
+      <>
+        <PageHeader
+          title={tr('Workers')}
+          description={tr('Monitor worker pool health, capabilities, heartbeats, and drain state.')}
+        />
+        <Card>
+          <EmptyState
+            icon={Server}
+            title={tr('This Operator token does not have permission to view workers.')}
+            description={tr(
+              'Provide an Operator token with workers:read permission. Owner credentials are not required.',
+            )}
+          />
+        </Card>
+      </>
+    )
+  }
+
   return workerID ? (
     <WorkerDetailView
       key={`${admin.session}:${workerID}`}

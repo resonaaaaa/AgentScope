@@ -190,6 +190,23 @@ Invoke-RestMethod -Uri "$url/$id/events?after=0&limit=20" -Headers $headers
 
 新增无符号 64 位序号以十进制字符串传输。新增错误码：`403 preview_disabled`、`409 recording_corrupt` / `recording_budget_exceeded` / `window_invalid`、`422 preview_rejected`、`503 recording_disabled` / `recording_unavailable`。
 
+### Observability 运维只读接口（M5.5）
+
+在 `AGENTSCOPE_OPERATOR_TOKENS` 中新增可选权限 `observability:read`（可独立配置，无需授予 `workers:read` 或 `workers:drain`）。
+
+- 可选环境变量 `AGENTSCOPE_PROMETHEUS_URL`：指向内部 Prometheus 服务地址（仅允许 http/https，不含凭据或查询参数）。未配置或不可达时不影响 Runtime 就绪探针与业务执行，仅 `/metrics` 返回 `503 metrics_not_configured` / `metrics_unavailable`。
+- 可选环境变量 `AGENTSCOPE_DEPLOYMENT_ENV`（默认 `development`）与 `OTEL_SERVICE_INSTANCE_ID`（默认每进程生成唯一 UUID），写入 OTel 资源属性，便于多 Worker/多 Runtime 区分实例。
+- 新增 Outbox 指标 `agentscope.outbox.retries`（按 `Attempts > 1` 领取条目计数）与 `agentscope.outbox.delivery.lag`（仅受 `claim_token` 保护的成功结算提交后按数据库时钟记录 `published_at - created_at` 秒数）。
+
+| 接口 | 所需权限 | 说明 |
+| --- | --- | --- |
+| `GET /v1/admin/session` | 任意已认证 Operator | 返回 `operator_id` 与 `permissions`，供控制台统一探测权限 |
+| `GET /v1/admin/observability/health` | `observability:read` | 返回本实例 `instance_id`、分项依赖健康状态及本实例 `Dispatcher` 轮询进度（初始化/正常/降级/停滞） |
+| `GET /v1/admin/observability/snapshot` | `observability:read` | 短只读快照返回同一数据库时间下的 Worker 槽位利用率与 Outbox 分组积压（`pending`/`claimed`/`failed` 与 `undelivered_total`） |
+| `GET /v1/admin/observability/metrics?group=...&window=...` | `observability:read` | 固定规则查询 `group`（`tasks`/`attempts`/`workers`/`outbox`/`sse`）与 `window`（`15m`/`1h`/`6h`/`24h`），禁止任意 PromQL，缺失点保留 `null` |
+
+完整 Docker Compose 演示环境（MySQL 8.0 双库、迁移作业、Runtime、双 Worker、Console 代理与 OTel Collector / Prometheus / Tempo / Grafana）见 [deploy/compose/README.md](../deploy/compose/README.md)。
+
 ---
 
 ## 4. 第四步：实时盯紧任务动态（SSE 订阅与 Outbox 投递）

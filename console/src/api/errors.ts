@@ -45,6 +45,8 @@ export function httpError(status: number, body: unknown, id?: string) {
     storage_unavailable: 503,
     recording_disabled: 503,
     recording_unavailable: 503,
+    metrics_unavailable: 503,
+    metrics_not_configured: 503,
   }
   const customMessages: Record<string, string> = {
     idempotency_conflict: 'This key already belongs to a different request. Review the original task.',
@@ -62,6 +64,8 @@ export function httpError(status: number, body: unknown, id?: string) {
     window_invalid: 'The pinned recording window is no longer valid. Refresh to load the latest window.',
     preview_disabled: 'Payload preview is disabled by server policy.',
     preview_rejected: 'Payload cannot be safely previewed or exceeds the preview input budget.',
+    metrics_unavailable: 'Metrics backend (Prometheus) is temporarily unreachable.',
+    metrics_not_configured: 'Metrics backend (Prometheus) is not configured on this Runtime.',
   }
   const resolvedCode = typeof code === 'string' && allowed[code] === status ? code : fallback
   return new APIError(status, resolvedCode, customMessages[resolvedCode] ?? message, id)

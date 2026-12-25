@@ -118,6 +118,7 @@ func classify(err error) (int, error) {
 		{d.ErrRecordingDisabled, 503}, {d.ErrRecordingUnavailable, 503}, {d.ErrRecordingCorrupt, 409},
 		{d.ErrRecordingBudgetExceeded, 409}, {d.ErrWindowInvalid, 409},
 		{d.ErrPreviewDisabled, 403}, {d.ErrPreviewRejected, 422},
+		{d.ErrMetricsUnavailable, 503}, {d.ErrMetricsNotConfigured, 503},
 		{d.ErrTaskNotFound, 404}, {d.ErrInvalidTaskInput, 400}, {d.ErrTaskStateConflict, 409}, {d.ErrIdempotencyConflict, 409}, {d.ErrUnauthorized, 401}, {d.ErrForbidden, 403}, {d.ErrStorageUnavailable, 503},
 	} {
 		if errors.Is(err, v.kind) {

@@ -47,6 +47,7 @@ func run() error {
 		return nil
 	}
 	defer telemetry.Configure(ctx, "agentscope-worker")()
+	telemetry.InitWorkerCounters(ctx)
 	store, err := mysql.Open(ctx, dsn)
 	if err != nil {
 		return errors.New("recording database unavailable")

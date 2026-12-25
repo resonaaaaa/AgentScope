@@ -16,8 +16,9 @@ var (
 )
 
 const (
-	PermissionWorkersRead  = "workers:read"
-	PermissionWorkersDrain = "workers:drain"
+	PermissionWorkersRead       = "workers:read"
+	PermissionWorkersDrain      = "workers:drain"
+	PermissionObservabilityRead = "observability:read"
 )
 
 func (s WorkerStatus) Valid() bool {

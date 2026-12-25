@@ -25,10 +25,48 @@ func Active(ctx context.Context, name string, delta int64) {
 }
 
 func Duration(ctx context.Context, name string, start time.Time) {
+	RecordFloat(ctx, name, time.Since(start).Seconds())
+}
+
+// RecordFloat records a non-negative duration or lag observation in seconds.
+func RecordFloat(ctx context.Context, name string, seconds float64) {
+	if seconds < 0 {
+		seconds = 0
+	}
 	h, err := otel.Meter(scope).Float64Histogram("agentscope."+name, metric.WithUnit("s"))
 	if err == nil {
-		h.Record(ctx, time.Since(start).Seconds())
+		h.Record(ctx, seconds)
 	}
+}
+
+// InitRuntimeCounters pre-registers and initializes known monotonic counters and
+// gauges to 0 at startup so Prometheus queries do not lose series before the first failure/cancel.
+func InitRuntimeCounters(ctx context.Context) {
+	for _, name := range []string{
+		"tasks.created",
+		"tasks.completed",
+		"tasks.failed",
+		"tasks.cancelled",
+		"scheduler.claims",
+		"scheduler.lease_lost",
+		"checkpoints.created",
+		"outbox.delivered",
+		"outbox.failed",
+		"outbox.retries",
+		"sse.events",
+		"sse.backfilled",
+		"sse.reconnects",
+		"sse.slow_consumers",
+	} {
+		Add(ctx, name, 0)
+	}
+	Active(ctx, "sse.active", 0)
+}
+
+// InitWorkerCounters pre-registers worker gauges to 0 at startup.
+func InitWorkerCounters(ctx context.Context) {
+	Active(ctx, "worker.active", 0)
+	Active(ctx, "worker.executing", 0)
 }
 
 func Committed(ctx context.Context, kind string) {

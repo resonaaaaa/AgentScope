@@ -24,7 +24,7 @@
 | **设置（Settings）** | 可用 | 切中英文、配置后台地址、输入 Owner 令牌测试连接 |
 | **工作节点（Workers）** | 可用 | 使用独立的 Operator 令牌查看节点池概览、筛选节点列表、查看租约/心跳/执行历史，并发起远程 Drain |
 | **执行记录（Executions）** | 可用 | 使用 Owner 令牌按任务查看完整 Attempt 历史、Run 录制调用与事件时间线、Checkpoint 恢复关系、Effect Journal 访问日志与 Trace 关联 |
-| **可观测性（Observability）** | 预留页面 | 还没开放，点进去只是占位页，不用管 |
+| **可观测性（Observability）** | 可用 | 匿名查看存活/就绪探针；使用含 `observability:read` 权限的 Operator 令牌查看系统健康、Worker 槽位与 Outbox 分组快照、Prometheus 趋势指标，以及 W3C Trace ID 外部查看器定位 |
 
 ---
 

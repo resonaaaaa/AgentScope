@@ -62,6 +62,7 @@ func parseOperatorTokens(raw string, ownerTokens, workerTokens map[string]string
 				hasRead = true
 			case d.PermissionWorkersDrain:
 				hasDrain = true
+			case d.PermissionObservabilityRead:
 			default:
 				return nil, errors.New("unknown operator permission")
 			}
