@@ -174,3 +174,20 @@
 .editor h3 {
   margin-top: 4px;
 }
+
+.task-event {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.task-event code {
+  color: var(--accent);
+  min-width: 40px;
+}
+.task-event time {
+  margin-left: auto;
+}

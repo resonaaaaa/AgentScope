@@ -1,3 +1,4 @@
+import { Events } from './events'
 import { Cancel } from './commands'
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -57,11 +58,6 @@ export function Detail({ api, session, id }: Props) {
     enabled: !!t,
     queryFn: ({ signal }) => api.attempts(id, signal),
   })
-  const events = useQuery({
-    ...options('events'),
-    enabled: !!t,
-    queryFn: ({ signal }) => api.events(id, 0, signal),
-  })
   const result = useQuery({
     ...options('result'),
     enabled: t?.status === 'succeeded',
@@ -75,7 +71,7 @@ export function Detail({ api, session, id }: Props) {
     void refresh()
     if (t) {
       void attempts.refetch()
-      void events.refetch()
+
       if (t.status === 'succeeded') void result.refetch()
     }
   }
@@ -199,15 +195,7 @@ export function Detail({ api, session, id }: Props) {
               </article>
             ))}
           </Card>
-          <Card>
-            <h2>Events</h2>
-            <Problem error={events.error} retry={() => void events.refetch()} />
-            {events.data?.map((e) => (
-              <article key={e.event_id}>
-                #{e.sequence} {e.event_type} <Stamp at={e.created_at} />
-              </article>
-            ))}
-          </Card>
+          <Events api={api} id={id} session={session} />
           <Card>
             <h2>Input &amp; Config</h2>
             <Payload title="Input" text={t.input} />
