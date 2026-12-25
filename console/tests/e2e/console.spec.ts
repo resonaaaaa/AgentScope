@@ -39,18 +39,12 @@ for (const base of [dev, preview]) {
     for (const path of ['tasks', 'workers', 'executions']) {
       await page.goto(base + '/' + path + '/abc')
       await page.reload()
-      if (path === 'tasks') {
-        await expect(page.getByText('Connect a runtime')).toBeVisible()
-        continue
-      }
       await expect(page.locator('nav [aria-current=page]')).toHaveAttribute('href', '/' + path)
       if (path === 'workers') {
         await expect(page.getByLabel('Operator token')).toBeVisible()
-        continue
+      } else {
+        await expect(page.getByText('Connect a runtime')).toBeVisible()
       }
-      await expect(page.getByText('Detail view unavailable')).toBeVisible()
-      await page.getByRole('link', { name: /Back to/ }).click()
-      await expect(page).toHaveURL(base + '/' + path)
     }
     await page.goto(base + '/unknown')
     await page.reload()

@@ -99,12 +99,14 @@ test('Execution Explorer end-to-end: recording projection, checkpoint resume and
     await page.getByRole('button', { name: 'Test connection', exact: true }).click()
     await expect(page.locator('.details [role=status]')).toContainText('Connected')
 
-    await page.goto(`/executions/${taskID}`)
+    // Keep the in-memory Owner session by navigating within the app.
+    await page.getByRole('navigation').getByText('Executions', { exact: true }).click()
+    await page.getByRole('link', { name: taskID, exact: true }).click()
     await expect(page.getByText('Recording complete')).toBeVisible({ timeout: 15000 })
     await page.getByRole('tab', { name: 'Events' }).click()
     await expect(page.getByText('run_started')).toBeVisible({ timeout: 10000 })
     await page.getByRole('tab', { name: 'Checkpoints' }).click()
-    await expect(page.getByText('#1').first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByRole('cell', { name: '#1', exact: true })).toBeVisible({ timeout: 10000 })
   } finally {
     await rt.dispose()
   }
