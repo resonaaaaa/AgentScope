@@ -1,3 +1,4 @@
+import { Cancel } from './commands'
 import { useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
@@ -94,6 +95,7 @@ export function Detail({ api, session, id }: Props) {
         action={
           <div className="cluster">
             <CopyID id={id} />
+            {t && <Cancel task={t} api={api} session={session} reload={reload} />}
             <Button variant="outline" busy={task.isFetching} onClick={reload}>
               <RefreshCw />
               Refresh

@@ -148,3 +148,29 @@
     flex: 1 1 100px;
   }
 }
+
+.dialog.editor {
+  width: min(660px, 94vw);
+  overflow: auto;
+}
+.editor fieldset,
+.editor form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.editor form {
+  margin-top: 18px;
+}
+.editor-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+}
+.editor textarea {
+  resize: vertical;
+  font-size: 13px;
+}
+.editor h3 {
+  margin-top: 4px;
+}

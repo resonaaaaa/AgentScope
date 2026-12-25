@@ -1,3 +1,4 @@
+import { Create } from './commands'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { RefreshCw, ListFilter } from 'lucide-react'
 import { PageHeader } from '@/components/common'
@@ -61,6 +62,7 @@ function List({ api, session }: Session) {
               <RefreshCw />
               Refresh
             </Button>
+            <Create api={api} session={session} back={back} />
           </div>
         }
       />
