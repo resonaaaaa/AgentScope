@@ -1,0 +1,97 @@
+.probes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+}
+.probe {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 18px 22px;
+}
+.probe > svg {
+  color: var(--accent);
+}
+.probe + .probe {
+  border-left: 1px solid var(--border);
+}
+.probe button {
+  margin-left: auto;
+}
+.probe small,
+.hero small,
+.coverage {
+  font-size: 12px;
+  color: var(--muted);
+}
+.coverage {
+  margin-top: 20px;
+}
+.coverage summary {
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+.sample {
+  padding: 18px 20px;
+}
+.segments {
+  display: flex;
+  border-radius: 6px;
+  height: 10px;
+  overflow: hidden;
+  gap: 3px;
+  background: var(--raised);
+}
+.sample ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
+  gap: 12px 22px;
+  margin-top: 16px;
+}
+.sample li {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+}
+.sample strong {
+  margin-left: auto;
+  color: var(--foreground);
+  font-size: 14px;
+}
+.sample i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.sample [data-state] {
+  background: var(--muted);
+}
+.sample [data-state='succeeded'] {
+  background: var(--success);
+}
+.sample [data-state='running'] {
+  background: var(--running);
+}
+.sample [data-state='failed'] {
+  background: var(--failed);
+}
+.sample [data-state='pending'] {
+  background: var(--waiting);
+}
+.sample [data-state='cancel_requested'] {
+  background: #9074e9;
+}
+.sample [data-state='cancelled'] {
+  background: #8790a3;
+}
+@media (max-width: 680px) {
+  .probes {
+    grid-template-columns: 1fr;
+  }
+  .probe + .probe {
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
+}

@@ -1,72 +1,181 @@
-import { ArrowRight, ArrowUpRight, Globe2 } from 'lucide-react'
+import { ArrowRight, Globe2, Activity, ShieldCheck, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { modules } from '@/app/navigation'
+import { useQuery } from '@tanstack/react-query'
 import { useConnection } from '@/app/connection'
+import { effectiveTarget } from '@/app/connection/address'
+import { resourceKey } from '@/app/query-client'
 import { PageHeader, StatusBadge } from '@/components/common'
-import { EmptyState } from '@/components/feedback'
-import { Card } from '@/components/ui'
+import { LoadingState, EmptyState } from '@/components/feedback'
+import { Button, Card } from '@/components/ui'
+import { health } from '@/api/health'
+import { APIError } from '@/api/errors'
+import { statuses, type OwnerAPI, type TaskRow } from '@/api/tasks'
+import { useTasks } from '@/hooks/use-tasks'
+import { Rows, Stamp, Problem } from '../tasks/shared'
 import { RuntimeArt } from './runtime-art'
+import './overview.css'
 
+function Probe({ kind }: { kind: 'live' | 'ready' }) {
+  const { session, origin } = useConnection()
+  const q = useQuery({
+    queryKey: resourceKey('health', session, { kind, origin }),
+    queryFn: ({ signal }) => health(origin, kind, signal),
+    refetchInterval: 30000,
+  })
+  const Icon = kind === 'live' ? Activity : ShieldCheck
+  const failed = q.error instanceof APIError && q.error.status === 503
+  return (
+    <div className="probe">
+      <Icon size={19} />
+      <div>
+        <h3>{kind === 'live' ? 'Live' : 'Ready'}</h3>
+        <p>
+          {q.error
+            ? failed
+              ? 'Service unavailable · 503'
+              : 'Cannot verify'
+            : q.isPending
+              ? 'Checking…'
+              : 'Healthy'}
+        </p>
+        {q.error && !failed && <p>{q.error.message}</p>}
+        {q.data && (
+          <small>
+            {q.error ? 'Stale · last healthy' : 'Checked'}{' '}
+            <Stamp at={new Date(q.data).toISOString()} />
+          </small>
+        )}
+        {q.error && (
+          <small>
+            Failed <Stamp at={new Date(q.errorUpdatedAt).toISOString()} />
+          </small>
+        )}
+      </div>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={'Check ' + kind}
+        busy={q.isFetching}
+        onClick={() => void q.refetch()}
+      >
+        <RefreshCw />
+      </Button>
+    </div>
+  )
+}
+export function Distribution({ rows }: { rows: TaskRow[] }) {
+  const counts = statuses.map((status) => ({
+    status,
+    count: rows.filter((r) => r.status === status).length,
+  }))
+  const unknown = rows.filter((r) => !statuses.includes(r.status)).length
+  if (unknown) counts.push({ status: 'other', count: unknown })
+  return (
+    <div className="sample">
+      <div className="segments" aria-hidden>
+        {counts.map(
+          ({ status, count }) =>
+            count > 0 && <span key={status} data-state={status} style={{ flex: count }} />,
+        )}
+      </div>
+      <ul>
+        {counts.map(({ status, count }) => (
+          <li key={status}>
+            <i data-state={status} />
+            {status}
+            <strong>{count}</strong>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+function Recent({ api, session }: { api: OwnerAPI; session: number }) {
+  const query = useTasks(api, session)
+  const rows = query.data?.tasks
+  return (
+    <Card className="section task-panel">
+      <div className="task-bar">
+        <div>
+          <h2>Recent tasks</h2>
+          <p>Latest 20 by creation time · this Owner only</p>
+        </div>
+        <Link className="button outline-btn" to="/tasks">
+          All tasks <ArrowRight />
+        </Link>
+      </div>
+      <Problem stale={!!rows} error={query.error} retry={() => void query.refetch()} />
+      {query.isPending && <LoadingState />}
+      {rows && (
+        <>
+          <div className="task-bar !py-0">
+            <strong>Sample size · {rows.length}</strong>
+            <p>
+              Updated <Stamp at={new Date(query.dataUpdatedAt).toISOString()} />
+            </p>
+          </div>
+          <Distribution rows={rows} />
+          {rows.length ? (
+            <Rows items={rows} />
+          ) : (
+            <EmptyState title="No tasks yet" description="Open Tasks to create your first task." />
+          )}
+        </>
+      )}
+    </Card>
+  )
+}
 export function Component() {
-  const { status, address } = useConnection()
-  const offline = status === 'Disconnected'
-  const ready = status === 'Connected'
+  const c = useConnection()
   return (
     <>
       <PageHeader title="Overview" description="Your AgentScope runtime at a glance." />
       <Card className="hero">
         <RuntimeArt />
         <div className="hero-copy">
-          <div className="flex items-center flex-wrap gap-3">
+          <div className="cluster">
             <h2>Runtime connection</h2>
-            <StatusBadge status={status} />
+            <StatusBadge status={c.status} />
           </div>
           <p className="endpoint">
             <Globe2 size={15} />
-            <code>{address}</code>
+            <code>{effectiveTarget(c)}</code>
           </p>
-          <Link className="button primary" to="/settings">
-            {ready ? 'Manage connection' : 'Configure connection'}
-            <ArrowRight />
-          </Link>
+          <div className="cluster">
+            <Link className="button primary" to="/settings">
+              {c.api ? 'Manage connection' : 'Configure connection'}
+              <ArrowRight />
+            </Link>
+            {c.verifiedAt && (
+              <small>
+                Verified <Stamp at={c.verifiedAt.toISOString()} />
+              </small>
+            )}
+          </div>
         </div>
       </Card>
-      <section className="section">
-        <h2>Quick access</h2>
-        <div className="shortcuts">
-          {modules.map(({ title, description, icon: Icon, color, path }) => (
-            <Link key={path} className="card shortcut" to={'/' + path}>
-              <span className={'tile ' + color}>
-                <Icon size={20} />
-              </span>
-              <ArrowUpRight className="arrow" size={17} />
-              <h3>{title}</h3>
-              <p>{description}</p>
-            </Link>
-          ))}
-        </div>
-      </section>
-      <section className="section">
-        <h2>Runtime statistics</h2>
-        <Card>
+      <Card className="probes">
+        <Probe kind="live" />
+        <Probe kind="ready" />
+      </Card>
+      {c.api ? (
+        <Recent api={c.api} session={c.session} />
+      ) : (
+        <Card className="section">
           <EmptyState
-            title={
-              ready
-                ? 'Statistics unavailable'
-                : offline
-                  ? 'No runtime connected'
-                  : 'Statistics unavailable'
-            }
-            description={
-              ready
-                ? 'Runtime-wide metrics are not available in this release.'
-                : offline
-                  ? 'Configure a connection to verify access. Runtime metrics are coming in a later release.'
-                  : 'Open Settings to check the connection.'
-            }
+            title="Connect a runtime"
+            description="Verify your Owner token in Settings to see recent tasks. Health checks are anonymous."
           />
         </Card>
-      </section>
+      )}
+      <details className="coverage">
+        <summary>Monitoring coverage</summary>
+        <p>
+          Live checks the process. Ready checks its dependencies together. For MySQL or Dispatcher
+          failures, check the Runtime logs. Individual component health, worker inventory, totals,
+          trends and activity across tasks are unavailable.
+        </p>
+      </details>
     </>
   )
 }
