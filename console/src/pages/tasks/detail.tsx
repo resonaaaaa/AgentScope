@@ -93,6 +93,12 @@ export function Detail({ api, session, id }: Props) {
         action={
           <div className="cluster">
             <CopyID id={id} />
+            <Link
+              to={`/executions/${encodeURIComponent(id)}`}
+              className="button outline-btn"
+            >
+              {tr('Open in Execution Explorer')}
+            </Link>
             {t && <Cancel task={t} api={api} session={session} reload={reload} />}
             <Button variant="outline" busy={task.isFetching} onClick={reload}>
               <RefreshCw />
@@ -182,6 +188,12 @@ export function Detail({ api, session, id }: Props) {
                   <StatusBadge status={a.status} />
                   <code>{a.worker_id}</code>
                   <Duration value={a} />
+                  <Link
+                    to={`/executions/${encodeURIComponent(id)}/attempts/${encodeURIComponent(a.attempt_id)}`}
+                    className="button ghost"
+                  >
+                    {tr('Open in Execution Explorer')}
+                  </Link>
                 </div>
                 <p>
                   <Stamp at={a.started_at} /> → <Stamp at={a.finished_at} />

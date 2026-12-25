@@ -43,8 +43,12 @@ for (const base of [dev, preview]) {
         await expect(page.getByText('Connect a runtime')).toBeVisible()
         continue
       }
-      await expect(page.getByText('Detail view unavailable')).toBeVisible()
       await expect(page.locator('nav [aria-current=page]')).toHaveAttribute('href', '/' + path)
+      if (path === 'workers') {
+        await expect(page.getByLabel('Operator token')).toBeVisible()
+        continue
+      }
+      await expect(page.getByText('Detail view unavailable')).toBeVisible()
       await page.getByRole('link', { name: /Back to/ }).click()
       await expect(page).toHaveURL(base + '/' + path)
     }
@@ -148,7 +152,7 @@ test('real Runtime: Owner, invalid token, restart, privacy and proxy precedence'
     await runtime.start()
     await page.getByRole('button', { name: 'Retry' }).click()
     await status(page, 'Connected')
-    await page.getByRole('button', { name: 'Disconnect' }).click()
+    await page.getByRole('button', { name: 'Disconnect', exact: true }).click()
     await status(page, 'Disconnected')
     expect(probes).toBe(5)
     expect(requests.length).toBeGreaterThan(probes)

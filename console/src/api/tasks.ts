@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { getJSON, send, invalid, type Transport } from './client'
 import { cancelled } from './errors'
+import { executionEndpoints } from './executions'
 const str = z.string().min(1),
   count = z.number().int().nonnegative(),
   time = z.iso.datetime({ offset: true })
@@ -87,6 +88,7 @@ export function ownerAPI(base: Transport, unauthorized: () => void) {
   }
   return {
     signal: base.signal,
+    ...executionEndpoints(call, path),
     listTasks: (params: ListParams, s?: AbortSignal) =>
       call(s, async (t) => {
         const q = new URLSearchParams({ limit: String(params.limit) })

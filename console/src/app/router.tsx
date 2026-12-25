@@ -46,6 +46,11 @@ export const routes = [
           lazy: views[module.path],
         })),
       ),
+      {
+        path: 'executions/:taskID/attempts/:attemptID',
+        ErrorBoundary: PageError,
+        lazy: views.executions,
+      },
       { path: 'settings', lazy: () => import('@/pages/settings'), ErrorBoundary: PageError },
       {
         path: '*',

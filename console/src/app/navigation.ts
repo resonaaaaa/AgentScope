@@ -22,9 +22,9 @@ export const modules = [
     path: 'executions',
     title: 'Executions',
     icon: Workflow,
-    description: 'Trace individual agent runs.',
+    description: 'Explore task execution history, runs, checkpoints and effects.',
     phase: 'M5.4',
-    param: 'runID',
+    param: 'taskID',
     color: 'teal',
   },
   {

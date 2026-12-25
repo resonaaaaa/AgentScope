@@ -23,7 +23,8 @@
 | **任务（Tasks）** | 可用 | 查看、筛选、新建、取消任务，以及盯紧单个任务的实时执行日志 |
 | **设置（Settings）** | 可用 | 切中英文、配置后台地址、输入 Owner 令牌测试连接 |
 | **工作节点（Workers）** | 可用 | 使用独立的 Operator 令牌查看节点池概览、筛选节点列表、查看租约/心跳/执行历史，并发起远程 Drain |
-| **执行记录（Executions）**<br>**可观测性（Observability）** | 预留页面 | 还没开放，点进去只是占位页，不用管 |
+| **执行记录（Executions）** | 可用 | 使用 Owner 令牌按任务查看完整 Attempt 历史、Run 录制调用与事件时间线、Checkpoint 恢复关系、Effect Journal 访问日志与 Trace 关联 |
+| **可观测性（Observability）** | 预留页面 | 还没开放，点进去只是占位页，不用管 |
 
 ---
 

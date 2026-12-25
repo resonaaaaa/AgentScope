@@ -42,6 +42,10 @@ export class TestRuntime {
   private workerBin = ''
   readonly second = randomBytes(32).toString('hex')
   private workers = [randomBytes(32).toString('hex'), randomBytes(32).toString('hex')]
+  readonly workerIDs = [
+    'worker-0-' + randomBytes(5).toString('hex'),
+    'worker-1-' + randomBytes(5).toString('hex'),
+  ] as const
   readonly token = randomBytes(32).toString('hex')
   readonly operatorRead = randomBytes(32).toString('hex')
   readonly operatorDrain = randomBytes(32).toString('hex')
@@ -70,17 +74,13 @@ export class TestRuntime {
       SystemRoot: process.env.SystemRoot,
       PATH: process.env.PATH,
       AGENTSCOPE_RUNTIME_DSN: dsn,
+      AGENTSCOPE_RECORDING_READ_DSN: dsn,
       AGENTSCOPE_RUNTIME_TOKENS: JSON.stringify({
         [this.token]: 'owner-' + randomBytes(6).toString('hex'),
         [this.second]: 'other-' + randomBytes(6).toString('hex'),
       }),
       AGENTSCOPE_WORKER_TOKENS: JSON.stringify(
-        Object.fromEntries(
-          this.workers.map((token, i) => [
-            token,
-            'worker-' + i + '-' + randomBytes(5).toString('hex'),
-          ]),
-        ),
+        Object.fromEntries(this.workers.map((token, i) => [token, this.workerIDs[i]])),
       ),
       AGENTSCOPE_OPERATOR_TOKENS: JSON.stringify({
         [this.operatorRead]: { operator_id: 'e2e-viewer', permissions: ['workers:read'] },

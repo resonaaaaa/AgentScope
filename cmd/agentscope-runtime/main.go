@@ -19,6 +19,8 @@ import (
 	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	"github.com/resonaaaaa/AgentScope/runtime/application"
 	"github.com/resonaaaaa/AgentScope/runtime/infrastructure/mysql"
+	"github.com/resonaaaaa/AgentScope/runtime/infrastructure/recording"
+	"github.com/resonaaaaa/AgentScope/runtime/ports"
 	httpapi "github.com/resonaaaaa/AgentScope/runtime/transport/http"
 )
 
@@ -89,11 +91,23 @@ func run(ctx context.Context, addr string, migrate bool) error {
 	bg.Go(func() { dispatcher.Run(scans) })
 	bg.Go(func() { db.RunHeartbeatCleanup(scans, application.DefaultHeartbeatRetention) })
 	defer func() { cancelScans(); bg.Wait() }()
+	var recReader ports.RecordingReader
+	if recDSN := os.Getenv("AGENTSCOPE_RECORDING_READ_DSN"); recDSN != "" {
+		r, err := recording.Open(ctx, recDSN, recording.BudgetOptions{})
+		if err != nil {
+			log.Printf("recording read store unavailable at startup; continuing with recording reads disabled")
+		} else {
+			defer r.Close()
+			recReader = r
+		}
+	}
+	previewEnabled := strings.EqualFold(os.Getenv("AGENTSCOPE_EXECUTION_PREVIEW_ENABLED"), "true")
+	execSvc := application.NewExecutionService(db, recReader, application.DefaultPreviewPolicy(previewEnabled), time.Now().UTC())
 	var adminSvc *application.WorkerAdminService
 	if len(operators) > 0 {
 		adminSvc = application.NewWorkerAdmin(db, application.DefaultHeartbeatRetention, time.Now().UTC())
 	}
-	handler := httpapi.WithWorkers(httpapi.NewWithHub(application.New(db), tokens, hub), scheduler, workers)
+	handler := httpapi.WithWorkers(httpapi.NewWithExecution(application.New(db), execSvc, tokens, hub), scheduler, workers)
 	handler = httpapi.WithWorkerAdmin(handler, adminSvc, operators)
 	handler = httpapi.WithHealth(handler, func(check context.Context) error {
 		if scans.Err() != nil {

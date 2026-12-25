@@ -12,10 +12,10 @@ import (
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 )
 
-const checkpointColumns = "c.id,c.task_id,c.attempt_id,c.sequence,c.agent_type,c.agent_version,c.schema_version,c.created_at"
+const checkpointColumns = "c.id,c.task_id,c.attempt_id,c.sequence,c.agent_type,c.agent_version,c.schema_version,c.state_bytes,c.created_at"
 
 func fields(m *d.CheckpointMetadata) []any {
-	return []any{&m.ID, &m.TaskID, &m.AttemptID, &m.Sequence, &m.AgentType, &m.AgentVersion, &m.SchemaVersion, &m.CreatedAt}
+	return []any{&m.ID, &m.TaskID, &m.AttemptID, &m.Sequence, &m.AgentType, &m.AgentVersion, &m.SchemaVersion, &m.StateBytes, &m.CreatedAt}
 }
 
 // Recovery uses the same task -> lease lock order as renewal and reaping.
@@ -102,15 +102,17 @@ func (t tx) saveCheckpoint(ctx context.Context, a d.Assignment, now time.Time, v
 		return nil, storage(err)
 	}
 	task := a.Task
+	stateBytes := int64(len(v.State))
 	cp.ID, cp.AttemptID, cp.TaskID, cp.CreatedAt = d.NewID(), a.Attempt.ID, task.ID, now
 	cp.AgentType, cp.AgentVersion, cp.SchemaVersion = task.AgentType, task.AgentVersion, task.SchemaVersion
+	cp.StateBytes = &stateBytes
 	err = t.QueryRowContext(ctx, "SELECT COALESCE(MAX(sequence),0)+1 FROM task_checkpoints WHERE task_id=?", task.ID).Scan(&cp.Sequence)
 	if err != nil {
 		return nil, storage(err)
 	}
 	_, err = t.ExecContext(ctx, `INSERT INTO task_checkpoints
- (id,task_id,attempt_id,request_id,sequence,agent_type,agent_version,schema_version,state_hash,created_at)
- VALUES(?,?,?,?,?,?,?,?,?,?)`, cp.ID, task.ID, cp.AttemptID, v.RequestID, cp.Sequence, cp.AgentType, cp.AgentVersion, cp.SchemaVersion, h[:], now)
+ (id,task_id,attempt_id,request_id,sequence,agent_type,agent_version,schema_version,state_hash,state_bytes,created_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?)`, cp.ID, task.ID, cp.AttemptID, v.RequestID, cp.Sequence, cp.AgentType, cp.AgentVersion, cp.SchemaVersion, h[:], stateBytes, now)
 	if err != nil {
 		return nil, storage(err)
 	}
@@ -167,8 +169,13 @@ func (t tx) loadCheckpoint(ctx context.Context, task, id string) (*d.CheckpointS
 
 // An effect key identifies one completed logical operation across all attempts.
 func (t tx) effect(ctx context.Context, a d.Assignment, now time.Time, v d.RecoveryRequest, action d.RecoveryAction) (json.RawMessage, error) {
-	var payload, digest []byte
-	err := t.QueryRowContext(ctx, "SELECT output,output_hash FROM task_effects WHERE task_id=? AND effect_key=?", a.Task.ID, v.EffectKey).Scan(&payload, &digest)
+	keyHash := sha256.Sum256([]byte(v.EffectKey))
+	var (
+		effectID string
+		payload  []byte
+		digest   []byte
+	)
+	err := t.QueryRowContext(ctx, "SELECT effect_id,output,output_hash FROM task_effects WHERE task_id=? AND effect_key=?", a.Task.ID, v.EffectKey).Scan(&effectID, &payload, &digest)
 	if err == nil {
 		h := sha256.Sum256(payload)
 		if !bytes.Equal(h[:], digest) || !json.Valid(payload) {
@@ -177,17 +184,43 @@ func (t tx) effect(ctx context.Context, a d.Assignment, now time.Time, v d.Recov
 		if action == d.RecordEffect && !bytes.Equal(payload, v.Output) {
 			return nil, d.ErrIdempotencyConflict
 		}
+		act, outcome := "lookup", "hit"
+		if action == d.RecordEffect {
+			act, outcome = "record", "reused"
+		}
+		if err := t.recordEffectAccess(ctx, a.Task.ID, keyHash[:], &effectID, a.Attempt.ID, act, outcome, now); err != nil {
+			return nil, err
+		}
 		return payload, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, storage(err)
 	}
 	if action == d.LookupEffect {
+		if err := t.recordEffectAccess(ctx, a.Task.ID, keyHash[:], nil, a.Attempt.ID, "lookup", "miss", now); err != nil {
+			return nil, err
+		}
 		return nil, nil
 	}
+	effectID = d.NewID()
 	h := sha256.Sum256(v.Output)
-	_, err = t.ExecContext(ctx, "INSERT INTO task_effects(task_id,effect_key,attempt_id,output,output_hash,created_at) VALUES(?,?,?,?,?,?)", a.Task.ID, v.EffectKey, a.Attempt.ID, []byte(v.Output), h[:], now)
-	return v.Output, storage(err)
+	_, err = t.ExecContext(ctx, "INSERT INTO task_effects(task_id,effect_key,effect_id,attempt_id,output,output_hash,created_at) VALUES(?,?,?,?,?,?,?)", a.Task.ID, v.EffectKey, effectID, a.Attempt.ID, []byte(v.Output), h[:], now)
+	if err != nil {
+		return nil, storage(err)
+	}
+	if err := t.recordEffectAccess(ctx, a.Task.ID, keyHash[:], &effectID, a.Attempt.ID, "record", "created", now); err != nil {
+		return nil, err
+	}
+	return v.Output, nil
+}
+
+func (t tx) recordEffectAccess(ctx context.Context, taskID string, keyHash []byte, effectID *string, attemptID, action, outcome string, now time.Time) error {
+	_, err := t.ExecContext(ctx,
+		`INSERT INTO task_effect_accesses(task_id,effect_key_hash,effect_id,attempt_id,action,outcome,created_at)
+		 VALUES(?,?,?,?,?,?,?)`,
+		taskID, keyHash, effectID, attemptID, action, outcome, now,
+	)
+	return storage(err)
 }
 
 func (s *Store) Checkpoints(ctx context.Context, owner, id string, after uint64, limit int) ([]d.CheckpointMetadata, error) {

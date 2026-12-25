@@ -615,7 +615,15 @@ export function WorkerDetailView({
                               </td>
                               <td className="font-mono">
                                 #{a.attempt_number}{' '}
-                                <small>({a.attempt_id.slice(0, 8)})</small>
+                                {ownerConnected ? (
+                                  <Link
+                                    to={`/executions/${encodeURIComponent(a.task_id)}/attempts/${encodeURIComponent(a.attempt_id)}`}
+                                  >
+                                    ({a.attempt_id.slice(0, 8)})
+                                  </Link>
+                                ) : (
+                                  <small>({a.attempt_id.slice(0, 8)})</small>
+                                )}
                               </td>
                               <td>
                                 <StatusBadge status={a.status} />

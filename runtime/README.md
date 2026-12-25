@@ -169,6 +169,27 @@ Invoke-RestMethod -Uri "$url/$id/events?after=0&limit=20" -Headers $headers
    - 常见状态码：`400` 参数错、`401` 没登录/令牌无效、`403` 没权限、`404` 任务不存在或属于别的 Owner、`409` 状态或幂等冲突、`500` 内部错误、`503` 数据库/存储不可用。
    - 服务端日志只记请求编号、Owner、任务编号、路由和状态，**绝不记录你的输入、配置或令牌**。
 
+### Execution Explorer 只读查询接口（M5.4）
+
+以下路径均挂载在现有 Owner Bearer 鉴权下（相对于 `/v1/tasks/{id}`），先校验 Owner 归属与父子关系，跨 Owner、资源不存在或错误父子组合统一返回 `404 task_not_found`，鉴权失败前不访问录制库。
+
+- 可选环境变量 `AGENTSCOPE_RECORDING_READ_DSN`：隔离的只读 SDK 录制库 DSN（读取 `sdk_runs` / `sdk_events`）。未配置时录制查询返回 `disabled` 或 `503 recording_disabled`，不影响 Runtime 就绪探针与任务/Checkpoint/Effect 查询。
+- 可选环境变量 `AGENTSCOPE_EXECUTION_PREVIEW_ENABLED`：默认关闭（`false`）。设为 `true` 时开放 `POST /v1/tasks/{id}/execution/preview`，先脱敏再按 16 KiB UTF-8 安全截断返回纯文本，响应带 `Cache-Control: no-store`。
+- 从 M5.3 升级需先执行双向迁移 `007_execution_history`（新增 `task_checkpoints.state_bytes`、`task_effects.effect_id` 及 `task_effect_accesses` 访问日志表）。
+
+| 接口（相对于 `/v1/tasks/{id}`） | 说明 |
+| --- | --- |
+| `GET /execution` | 短只读快照返回 `observed_at`、任务最小摘要（含解析后的 W3C `trace_id`）及按 `attempt_number` 升序的尝试列表（含 `resume_checkpoint_id`、`resumed_at`、`trace_id` 及有效 `current_lease`，不含 `fencing_token`） |
+| `GET /attempts/{attemptID}/run` | 支持 `?head_only=true` 轻量窗口探测；核验 `RunStarted` 元数据绑定后，通过 `trace.FromEvents` + `inspect.Describe` 返回受保护的 `run`、`inspect`、`usage` 与固定窗口 `through_sequence` |
+| `GET /attempts/{attemptID}/run/events` | 支持 `through_sequence`、`after`、`limit`（1–100，默认 20），按 Recording 序号升序返回事件摘要（超投影预算时降级为有界元数据翻页） |
+| `GET /attempts/{attemptID}/run/calls` | 支持 `through_sequence`、`after`、`start_sequence`、`limit`，返回模型与工具调用（含声明来源、索引、流式帧序号与失败阶段） |
+| `GET /checkpoints/{checkpointID}` | 返回单条已校验归属的检查点元数据（含 `state_bytes`，不含 `state`），供恢复来源跨页定位 |
+| `GET /effects` | 按 `created_at`、`effect_id` 翻页，返回脱敏后的 `business_key_preview`、首写 Attempt、`output_bytes` 及 `access_history_started_at` |
+| `GET /effects/accesses`、`GET /effects/{effectID}/accesses` | 按访问序号 `access_seq` 升序返回 `miss` / `created` / `reused` / `hit` 已提交访问记录，支持 `attempt_id` 筛选 |
+| `POST /execution/preview` | 按 `resource_type`（`recording_event`/`checkpoint`/`effect`）及白名单 `field` 执行受控预览；默认关闭返回 `403 preview_disabled` |
+
+新增无符号 64 位序号以十进制字符串传输。新增错误码：`403 preview_disabled`、`409 recording_corrupt` / `recording_budget_exceeded` / `window_invalid`、`422 preview_rejected`、`503 recording_disabled` / `recording_unavailable`。
+
 ---
 
 ## 4. 第四步：实时盯紧任务动态（SSE 订阅与 Outbox 投递）

@@ -1,5 +1,21 @@
 # Console 使用的 Runtime 契约
 
+## M5.4 Execution Explorer（只读执行探索器）
+
+依据 [执行领域模型](../runtime/domain/execution.go)、[执行用例](../runtime/application/execution.go)、[录制读取器](../runtime/infrastructure/recording/reader.go) 与 [执行路由](../runtime/transport/http/execution.go)。所有接口均走 Owner Bearer 鉴权，复用 [OwnerAPI](src/api/tasks.ts) 扩展（见 [executions.ts](src/api/executions.ts)）。纯 Operator 凭证不能访问录制与执行探索器接口。
+
+| 端点（相对于 `/v1/tasks/{id}`） | 调用约定 |
+|---|---|
+| `GET /execution` | 短只读快照取得任务摘要、Attempt 列表、有效 `current_lease`、`resume_checkpoint_id`、`resumed_at` 与各自校验后的 W3C `trace_id`。 |
+| `GET /attempts/{attemptID}/run` | 返回 `recording_state`（`unbound`/`disabled`/`not_found`/`unavailable`/`corrupt`/`budget_exceeded`/`in_progress`/`incomplete`/`complete`）、`through_sequence`、`run`、`inspect` 与 `usage`（Confirmed 与 Observed 分开展示）。支持 `?head_only=true` 用于前台 5 秒轻量末序号探测。 |
+| `GET /attempts/{attemptID}/run/events` | 固定 `through_sequence` 窗口按 Recording 序号翻页（`after`、`limit` 1–100），序号以十进制字符串传输。 |
+| `GET /attempts/{attemptID}/run/calls` | 固定 `through_sequence` 窗口按调用起始序号翻页，支持 `start_sequence` 精确定位。 |
+| `GET /checkpoints`、`GET /checkpoints/{checkpointID}` | 列表复用现有接口并新增可选 `state_bytes`；单条查询用于跨页定位恢复来源，不返回 `state`。 |
+| `GET /effects`、`GET /effects/accesses`、`GET /effects/{effectID}/accesses` | 返回受保护的 `business_key_preview`、首写 Attempt 与已提交访问记录（`miss`/`created`/`reused`/`hit`）及 `access_history_started_at`。 |
+| `POST /execution/preview` | 受控按需纯文本预览（默认关闭返回 `403 preview_disabled`），仅存前端组件临时状态，切尝试/关闭/断会话清空。 |
+
+错误码补充：`403 preview_disabled`、`409 recording_corrupt` / `recording_budget_exceeded` / `window_invalid`、`422 preview_rejected`、`503 recording_disabled` / `recording_unavailable`。
+
 ## M5.3 Worker 管理
 
 依据 [管理路由](../runtime/transport/http/admin.go)、[管理领域模型](../runtime/domain/admin.go)、[管理用例](../runtime/application/admin.go) 与 [Runtime 说明](../runtime/README.md)。管理接口使用独立的 Operator Bearer 凭证（`AGENTSCOPE_OPERATOR_TOKENS`），禁止回退使用 Owner Token，也不调用 `/v1/worker*` 节点私有路由。
