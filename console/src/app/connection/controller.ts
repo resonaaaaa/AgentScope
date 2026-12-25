@@ -1,3 +1,4 @@
+import { ownerAPI, type OwnerAPI } from '@/api/tasks'
 import type { QueryClient } from '@tanstack/react-query'
 import { probeOwner } from '@/api/runtime'
 import { APIError, networkError } from '@/api/errors'
@@ -16,6 +17,10 @@ interface State extends Target {
 export class ConnectionController {
   private listeners = new Set<() => void>()
   private secret = ''
+  private lifetime = new AbortController()
+  private api?: OwnerAPI
+  operations = (session: number) =>
+    session === this.state.session && this.state.status === 'Connected' ? this.api : undefined
   private request = 0
   private active?: AbortController
   private state: State
@@ -41,6 +46,9 @@ export class ConnectionController {
   }
   private reset(target: Target) {
     this.request++
+    this.lifetime.abort()
+    this.lifetime = new AbortController()
+    this.api = undefined
     this.active?.abort()
     this.active = undefined
     this.secret = ''
@@ -79,14 +87,23 @@ export class ConnectionController {
     this.publish({ ...base, status: 'Connecting', canRetry: false })
     try {
       const { requestID } = await this.probe({ origin, token: next, signal: this.active.signal })
-      if (current())
+      if (!current()) return
+      this.api ??= ownerAPI({ origin, token: next, signal: this.lifetime.signal }, () => {
+        if (this.state.session !== session) return
+        this.disconnect()
         this.publish({
-          ...base,
-          status: 'Connected',
-          canRetry: true,
-          requestID,
-          verifiedAt: new Date(),
+          ...this.state,
+          status: 'Unauthorized',
+          error: new APIError(401, 'unauthorized', 'Session expired. Enter a valid Owner token.'),
         })
+      })
+      this.publish({
+        ...base,
+        status: 'Connected',
+        canRetry: true,
+        requestID,
+        verifiedAt: new Date(),
+      })
     } catch (cause) {
       if (!current()) return
       const error = cause instanceof APIError ? cause : networkError()

@@ -1,11 +1,13 @@
 import type { ZodType } from 'zod'
 import { APIError, cancelled, httpError, networkError } from './errors'
+import { inspectJSON } from './json'
 export interface Transport {
   origin: string
   token: string
   signal: AbortSignal
   timeoutMs?: number
 }
+type Options = { post?: boolean; body?: string; key?: string; last?: number; stream?: boolean }
 function requestID(response: Response, body: unknown, token: string) {
   const field =
     body && typeof body === 'object' && 'request_id' in body ? body.request_id : undefined
@@ -14,40 +16,54 @@ function requestID(response: Response, body: unknown, token: string) {
       return id
   }
 }
-
-// Endpoint paths are supplied by API modules, never by the address editor.
-export async function getJSON<T>(transport: Transport, path: `/${string}`, schema: ZodType<T>) {
-  const { origin, signal, token, timeoutMs = 10000 } = transport
+export const invalid = (id?: string) =>
+  new APIError(
+    200,
+    'invalid_response',
+    'Expected a valid Runtime response. Check the API gateway and server version.',
+    id,
+  )
+export async function send<T>(
+  transport: Transport,
+  path: `/${string}`,
+  options: Options,
+  consume: (response: Response, reset: () => void) => Promise<T>,
+) {
+  const { origin, token, signal, timeoutMs = 10000 } = transport
   const timeout = new AbortController()
-  const timer = setTimeout(() => timeout.abort(), timeoutMs)
+  let timer = setTimeout(() => timeout.abort(), timeoutMs)
+  const heartbeat = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => timeout.abort(), 45000)
+  }
   const combined = AbortSignal.any([signal, timeout.signal])
   try {
     combined.throwIfAborted()
-    const response = await fetch(origin + '/v1' + path, {
-      method: 'GET',
-      headers: { Accept: 'application/json', Authorization: 'Bearer ' + token },
+    const headers: Record<string, string> = {
+      Accept: options.stream ? 'text/event-stream' : 'application/json',
+      Authorization: 'Bearer ' + token,
+    }
+    if (options.body) headers['Content-Type'] = 'application/json'
+    if (options.key) headers['Idempotency-Key'] = options.key
+    if (options.last !== undefined) headers['Last-Event-ID'] = String(options.last)
+    const init: RequestInit = {
+      method: options.post ? 'POST' : 'GET',
+      headers,
       signal: combined,
       cache: 'no-store',
       redirect: 'error',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-    })
-    const json = /^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(
-      response.headers.get('Content-Type') ?? '',
-    )
-    const body: unknown = json ? await response.json().catch(() => null) : null
+    }
+    if (options.body) init.body = options.body
+    const response = await fetch(origin + '/v1' + path, init)
+    if (response.status !== 200 && !(response.status === 201 && options.key)) {
+      const body: unknown = await response.json().catch(() => null)
+      throw httpError(response.status, body, requestID(response, body, token))
+    }
+    const result = await consume(response, heartbeat)
     combined.throwIfAborted()
-    const id = requestID(response, body, token)
-    if (response.status !== 200) throw httpError(response.status, body, id)
-    const decoded = schema.safeParse(body)
-    if (!decoded.success)
-      throw new APIError(
-        200,
-        'invalid_response',
-        'Expected a valid Runtime response. Check the API gateway and server version.',
-        id,
-      )
-    return { data: decoded.data, requestID: id }
+    return result
   } catch (error) {
     if (signal.aborted) throw cancelled()
     if (timeout.signal.aborted)
@@ -57,4 +73,41 @@ export async function getJSON<T>(transport: Transport, path: `/${string}`, schem
   } finally {
     clearTimeout(timer)
   }
+}
+export function getJSON<T>(
+  transport: Transport,
+  path: `/${string}`,
+  schema: ZodType<T>,
+  options: Options = {},
+  raw = false,
+) {
+  return send(transport, path, options, async (response) => {
+    const id = requestID(response, null, transport.token)
+    if (
+      !/^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(
+        response.headers.get('Content-Type') ?? '',
+      )
+    )
+      throw invalid(id)
+    const text = await response.text()
+    let body: unknown
+    try {
+      if (raw) {
+        const { fields, value } = inspectJSON(text)
+        if (!value || typeof value !== 'object') throw invalid()
+        body = {
+          ...value,
+          input: fields.get('input'),
+          config: fields.get('config'),
+          result: fields.get('result'),
+        }
+      } else body = JSON.parse(text)
+    } catch {
+      throw invalid(id)
+    }
+    const decoded = schema.safeParse(body)
+    const rid = requestID(response, body, transport.token)
+    if (!decoded.success) throw invalid(rid)
+    return { status: response.status, data: decoded.data, requestID: rid }
+  })
 }

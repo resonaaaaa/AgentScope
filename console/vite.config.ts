@@ -16,6 +16,7 @@ export default defineConfig(({ mode, command }) => {
   )
     throw Error('Expected a Runtime origin')
   const proxy = {
+    '^/health/(?:live|ready)$': { target: url.origin, changeOrigin: true, followRedirects: false },
     '^/v1(?:/|\\?|$)': { target: url.origin, changeOrigin: true, followRedirects: false },
   }
   return {

@@ -29,13 +29,16 @@ export function httpError(status: number, body: unknown, id?: string) {
     forbidden: 403,
     task_not_found: 404,
     task_state_conflict: 409,
+    idempotency_conflict: 409,
     internal_error: 500,
     storage_unavailable: 503,
   }
   return new APIError(
     status,
     typeof code === 'string' && allowed[code] === status ? code : fallback,
-    message,
+    code === 'idempotency_conflict' && status === 409
+      ? 'This key already belongs to a different request. Review the original task.'
+      : message,
     id,
   )
 }
