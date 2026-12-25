@@ -1,0 +1,25 @@
+# Override file for M5.5 Full Demonstration Mode:
+# Builds both Worker A and Worker B with echo/1/1 + research/1/1 capabilities and passes
+# provider credentials strictly to the Worker containers (never to Runtime or Console).
+#
+# Usage:
+#   docker compose -f compose.yaml -f compose.full-demo.yaml --profile observability up -d --build
+
+services:
+  worker-a:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/build/Dockerfile.worker-full
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
+      RESEARCH_MODEL: ${RESEARCH_MODEL:-deepseek-chat}
+
+  worker-b:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/build/Dockerfile.worker-full
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
+      RESEARCH_MODEL: ${RESEARCH_MODEL:-deepseek-chat}

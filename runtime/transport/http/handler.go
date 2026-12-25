@@ -42,6 +42,10 @@ func New(service *application.Service, tokens map[string]string) http.Handler {
 }
 
 func NewWithHub(service *application.Service, tokens map[string]string, hub *application.Hub) http.Handler {
+	return NewWithExecution(service, nil, tokens, hub)
+}
+
+func NewWithExecution(service *application.Service, exec *application.ExecutionService, tokens map[string]string, hub *application.Hub) http.Handler {
 	h := handler{service}
 	mux := http.NewServeMux()
 	mux.HandleFunc(streamRoute, stream(service, hub))
@@ -73,6 +77,7 @@ func NewWithHub(service *application.Service, tokens map[string]string, hub *app
 		return 204, nil, service.ClearCheckpoints(r.Context(), owner, r.PathValue("id"))
 	}))
 	mux.HandleFunc("GET /v1/tasks/{id}/events", serve(h.events))
+	registerExecutionRoutes(mux, exec)
 	return authenticated(mux, tokens)
 }
 
@@ -108,6 +113,12 @@ func classify(err error) (int, error) {
 	}{
 		{d.ErrCheckpointNotFound, 404}, {d.ErrCheckpointCorrupt, 409}, {d.ErrEffectCorrupt, 409},
 		{d.ErrWorkerUnavailable, 409}, {d.ErrLeaseLost, 409},
+		{d.ErrWorkerNotFound, 404}, {d.ErrNotFound, 404}, {d.ErrInvalidRequest, 400},
+		{d.ErrWorkerRegistrationChanged, 409}, {d.ErrWorkerOffline, 409}, {d.ErrWorkerHeartbeatExpired, 409},
+		{d.ErrRecordingDisabled, 503}, {d.ErrRecordingUnavailable, 503}, {d.ErrRecordingCorrupt, 409},
+		{d.ErrRecordingBudgetExceeded, 409}, {d.ErrWindowInvalid, 409},
+		{d.ErrPreviewDisabled, 403}, {d.ErrPreviewRejected, 422},
+		{d.ErrMetricsUnavailable, 503}, {d.ErrMetricsNotConfigured, 503},
 		{d.ErrTaskNotFound, 404}, {d.ErrInvalidTaskInput, 400}, {d.ErrTaskStateConflict, 409}, {d.ErrIdempotencyConflict, 409}, {d.ErrUnauthorized, 401}, {d.ErrForbidden, 403}, {d.ErrStorageUnavailable, 503},
 	} {
 		if errors.Is(err, v.kind) {

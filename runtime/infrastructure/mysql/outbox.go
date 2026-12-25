@@ -57,25 +57,61 @@ func (s *Store) ClaimEvents(ctx context.Context, limit int) ([]d.OutboxEvent, er
 }
 
 func (s *Store) SettleEvent(ctx context.Context, e d.OutboxEvent, delivered bool) error {
+	_, _, err := s.SettleEventWithLag(ctx, e, delivered)
+	return err
+}
+
+func (s *Store) SettleEventWithLag(ctx context.Context, e d.OutboxEvent, delivered bool) (float64, bool, error) {
 	const guard = " WHERE id=? AND status='claimed' AND claim_token=? AND available_at>UTC_TIMESTAMP(6)"
-	query := "UPDATE outbox_events SET status='delivered',published_at=UTC_TIMESTAMP(6),claim_token=NULL,last_error=NULL"
 	if !delivered {
 		// Store a bounded classification; publisher errors can contain secrets.
-		query = `UPDATE outbox_events SET status=IF(attempts>=5,'failed','pending'),claim_token=NULL,last_error='publish_failed',
+		query := `UPDATE outbox_events SET status=IF(attempts>=5,'failed','pending'),claim_token=NULL,last_error='publish_failed',
  available_at=TIMESTAMPADD(SECOND,LEAST(300,1 << LEAST(attempts-1,9)),UTC_TIMESTAMP(6))`
+		res, err := s.db.ExecContext(ctx, query+guard, e.OutboxID, e.ClaimToken)
+		if err != nil {
+			return 0, false, storage(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, false, storage(err)
+		}
+		if n != 1 {
+			return 0, false, ErrStaleClaim
+		}
+		return 0, false, nil
 	}
-	res, err := s.db.ExecContext(ctx, query+guard, e.OutboxID, e.ClaimToken)
+
+	var lagSeconds float64
+	err := s.schedule(ctx, func(t tx) error {
+		res, err := t.ExecContext(ctx,
+			"UPDATE outbox_events SET status='delivered',published_at=UTC_TIMESTAMP(6),claim_token=NULL,last_error=NULL"+guard,
+			e.OutboxID, e.ClaimToken,
+		)
+		if err != nil {
+			return storage(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return storage(err)
+		}
+		if n != 1 {
+			return ErrStaleClaim
+		}
+		var lag float64
+		err = t.QueryRowContext(ctx,
+			"SELECT GREATEST(TIMESTAMPDIFF(MICROSECOND, created_at, published_at)/1000000, 0) FROM outbox_events WHERE id=?",
+			e.OutboxID,
+		).Scan(&lag)
+		if err != nil {
+			return storage(err)
+		}
+		lagSeconds = lag
+		return nil
+	})
 	if err != nil {
-		return storage(err)
+		return 0, false, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return storage(err)
-	}
-	if n != 1 {
-		return ErrStaleClaim
-	}
-	return nil
+	return lagSeconds, true, nil
 }
 
 func (s *Store) Ping(ctx context.Context) error {

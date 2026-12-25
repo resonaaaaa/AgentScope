@@ -33,6 +33,7 @@ type Registration struct {
 
 type Worker struct {
 	ID              string       `json:"worker_id"`
+	RegistrationID  string       `json:"registration_id,omitempty"`
 	Status          WorkerStatus `json:"status"`
 	RegisteredAt    time.Time    `json:"registered_at"`
 	LastHeartbeatAt time.Time    `json:"last_heartbeat_at"`

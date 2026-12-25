@@ -18,7 +18,8 @@ type CheckpointMetadata struct {
 	AttemptID string `json:"attempt_id"`
 	Sequence  uint64 `json:"sequence"`
 	WorkerCapability
-	CreatedAt time.Time `json:"created_at"`
+	StateBytes *int64    `json:"state_bytes,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 type CheckpointSnapshot struct {

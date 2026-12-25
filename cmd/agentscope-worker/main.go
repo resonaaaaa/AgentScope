@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/joho/godotenv"
 	as "github.com/resonaaaaa/AgentScope/agentscope"
 	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	"github.com/resonaaaaa/AgentScope/storage/mysql"
@@ -25,6 +26,9 @@ func main() {
 }
 
 func run() error {
+	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("failed to load .env file")
+	}
 	addr := flag.String("runtime", "http://127.0.0.1:8080", "Runtime base URL")
 	n := flag.Int("concurrency", 1, "maximum active executions")
 	grace := flag.Duration("shutdown-grace", 30*time.Second, "time to finish active attempts before cancellation")
@@ -43,6 +47,7 @@ func run() error {
 		return nil
 	}
 	defer telemetry.Configure(ctx, "agentscope-worker")()
+	telemetry.InitWorkerCounters(ctx)
 	store, err := mysql.Open(ctx, dsn)
 	if err != nil {
 		return errors.New("recording database unavailable")

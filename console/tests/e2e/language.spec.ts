@@ -1,0 +1,63 @@
+import { TestRuntime } from './runtime'
+import { test, expect } from '@playwright/test'
+test.use({ locale: 'zh-CN' })
+test('Chinese browser and persistent language switch', async ({ page }) => {
+  await page.goto('/overview')
+  await expect(page.getByRole('heading', { name: '概览' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '检查存活状态' })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
+  await page.getByRole('navigation').getByText('任务').click()
+  await expect(page.getByText('连接运行时', { exact: true })).toBeVisible()
+  await page.getByText('打开设置').click()
+  await page.getByRole('combobox', { name: '界面语言' }).selectOption('en')
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.getByLabel('Language').selectOption('zh-CN')
+  await expect(page.getByRole('button', { name: '测试连接' })).toBeVisible()
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
+  await page.getByRole('button', { name: '打开导航' }).click()
+  await page.getByRole('dialog').getByText('概览').click()
+  await expect(page.getByRole('heading', { name: '运行时连接' })).toBeVisible()
+})
+
+test('localized labels keep the Owner session, JSON and wire status intact', async ({ page }) => {
+  test.setTimeout(180000)
+  const runtime = new TestRuntime()
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const nav = (name: string) =>
+    page.getByRole('navigation').getByText(name, { exact: true }).click()
+  try {
+    await runtime.prepare()
+    await page.goto('/settings')
+    await page.getByLabel('所有者令牌').fill(runtime.token)
+    await button('测试连接').click()
+    await expect(page.locator('.details [role=status]')).toHaveText('已连接')
+    await page.getByLabel('界面语言').selectOption('en')
+    await expect(page.locator('.details [role=status]')).toHaveText('Connected')
+    await page.getByLabel('Language').selectOption('zh-CN')
+    await nav('任务')
+    await button('创建任务').click()
+    await page.getByLabel('输入 JSON').fill('{"status":"pending","text":"任务"}')
+    await button('确认创建').click()
+    await expect(page.getByText('任务已创建', { exact: true }).first()).toBeVisible()
+    await page.locator('.payload summary').first().click()
+    await expect(page.locator('.payload pre').first()).toHaveText(
+      '{"status":"pending","text":"任务"}',
+    )
+    await button('取消任务').click()
+    await button('确认取消').click()
+    await expect(page.locator('.task-event').getByText('任务已取消')).toBeVisible()
+    await nav('任务')
+    await page.getByRole('combobox', { name: '状态' }).selectOption({ label: '已取消' })
+    await expect(page).toHaveURL(/status=cancelled/)
+    await expect(page.locator('tbody tr')).toHaveCount(1)
+    await nav('概览')
+    await expect(page.getByRole('heading', { name: '近期任务' })).toBeVisible()
+    await expect(page.locator('tbody .badge')).toHaveText('已取消')
+  } finally {
+    await page.close()
+    await runtime.dispose()
+  }
+})

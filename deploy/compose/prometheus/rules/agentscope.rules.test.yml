@@ -1,0 +1,95 @@
+rule_files:
+  - agentscope.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Case 1: Multi-instance deduplication for shared DB gauges and sum for SSE active.
+  - interval: 1m
+    input_series:
+      - series: 'agentscope_tasks_pending{service_instance_id="rt-1"}'
+        values: '5 5 5'
+      - series: 'agentscope_tasks_pending{service_instance_id="rt-2"}'
+        values: '5 5 5'
+      - series: 'agentscope_outbox_pending{service_instance_id="rt-1"}'
+        values: '3 3 3'
+      - series: 'agentscope_outbox_pending{service_instance_id="rt-2"}'
+        values: '3 3 3'
+      - series: 'agentscope_sse_active{service_instance_id="rt-1"}'
+        values: '2 2 2'
+      - series: 'agentscope_sse_active{service_instance_id="rt-2"}'
+        values: '4 4 4'
+    promql_expr_test:
+      - expr: agentscope:tasks_pending:max
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 5
+      - expr: agentscope:outbox_pending:max
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 3
+      - expr: agentscope:sse_active:sum
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 6
+
+  # Case 2: All succeeded (100), failed & cancelled series absent -> throughput > 0, success rate = 1.0 (100%).
+  - interval: 1m
+    input_series:
+      - series: 'agentscope_tasks_completed_total{service_instance_id="rt-1"}'
+        values: '0+10x10'
+    promql_expr_test:
+      - expr: agentscope:tasks_success_rate:15m
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: agentscope:tasks_terminal_throughput:rate1m > 0
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 0.16666666666666666
+
+  # Case 3: All failed, completed series absent -> success rate = 0.0 (0%).
+  - interval: 1m
+    input_series:
+      - series: 'agentscope_tasks_failed_total{service_instance_id="rt-1"}'
+        values: '0+5x10'
+    promql_expr_test:
+      - expr: agentscope:tasks_success_rate:15m
+        eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 0
+
+  # Case 4: Mixed succeeded (75) and failed (25) -> success rate = 0.75 (75%).
+  - interval: 1m
+    input_series:
+      - series: 'agentscope_tasks_completed_total{service_instance_id="rt-1"}'
+        values: '0+15x5'
+      - series: 'agentscope_tasks_failed_total{service_instance_id="rt-1"}'
+        values: '0+5x5'
+    promql_expr_test:
+      - expr: agentscope:tasks_success_rate:15m
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 0.75
+
+  # Case 5: Cancelled only -> success rate has no valid sample (empty), throughput still reported.
+  - interval: 1m
+    input_series:
+      - series: 'agentscope_tasks_cancelled_total{service_instance_id="rt-1"}'
+        values: '0+6x5'
+    promql_expr_test:
+      - expr: agentscope:tasks_success_rate:15m
+        eval_time: 5m
+        exp_samples: []
+      - expr: agentscope:tasks_terminal_throughput:rate1m
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 0.1
