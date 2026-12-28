@@ -25,4 +25,4 @@ go test -v -count=1 ./examples/eino/... -run TestMySQLDemo
 
 ## 验收场景
 
-[业务迁移清单](统一迁移验收.md)列出旧场景与新测试的对应关系。[样本说明](../testdata/README.md)列出录制方法和预期结果。测试只保证经 SDK 发起并被记录的调用可重放。Agent 自行访问网络、时间和文件系统等行为仍由调用者控制。
+[架构与存储边界](architecture/README.md)说明执行与存储契约，[样本说明](../testdata/README.md)列出录制方法和预期结果，独立模块验证脚本位于 `testdata/consumer/`。测试只保证经 SDK 发起并被记录的调用可重放。Agent 自行访问网络、时间和文件系统等行为仍由调用者控制。

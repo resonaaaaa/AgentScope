@@ -1,12 +1,15 @@
-# AgentScope 文档
+# AgentScope 文档中心
 
-| 目标 | 推荐阅读 |
+按你的使用目标选择对应文档：
+
+| 你的目标 | 推荐阅读 |
 | --- | --- |
-| 运行第一个示例 | [快速开始](../README.md)、[CLI 与分析](guides/) |
-| 接入 SDK | [公共契约](reference/public-api.md)、[核心类型](reference/core-types.md) |
-| 理解录制与重放 | [架构](architecture/)、[迁移验收](统一迁移验收.md) |
-| Eino 与遥测 | [Eino 接入](../integrations/eino/docs/getting-started.md)、[OTel](../observability/otel/) |
-| 部署与恢复 | [Runtime 与 Worker](../runtime/) |
-| 验证变更 | [测试方式](testing.md)、[离线样本](../testdata/) |
+| 30 秒本地体验或一键部署演示 | [项目主页 README](../README.md)、[Docker Compose 部署指南](../deploy/compose/README.md) |
+| 把 Go Agent 接入录制与离线重放 | [公共 API 契约](reference/public-api.md)、[核心类型与调用链](reference/core-types.md)、[两轮自定义 Agent 示例](../examples/custom-agent/README.md) |
+| 用 CLI 做轨迹检查、Diff、评估与 CI 回归 | [CLI 与评估规则指南](guides/README.md)、[离线样本说明](../testdata/README.md) |
+| 接入 Eino 框架或 OpenTelemetry | [Eino 集成指南](../integrations/eino/README.md)、[OpenTelemetry 接入指南](../observability/otel/README.md) |
+| 部署分布式 Runtime、Worker 与 Web 控制台 | [Runtime 与 Worker 指南](../runtime/README.md)、[Console 控制台指南](../console/README.md)、[Console API 契约](../console/API.md) |
+| 理解系统边界、存储与指标口径 | [执行与存储架构](architecture/README.md)、[可观测性指标字典](reference/metrics-dictionary.md) |
+| 运行测试与性能验证 | [测试与验证指南](testing.md)、[SDK 集成验收](../test/integration/README.md)、[压测协议](../test/performance/README.md) |
 
-里程碑、M3 验收报告、设计草案和工作记录保留各阶段的历史决策。当前接口、命令和存储格式以本页列出的实现文档为准。
+> 当前接口、命令、配置与部署方式均以上表列出的文档为准。
