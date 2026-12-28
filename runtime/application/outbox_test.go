@@ -8,6 +8,9 @@ import (
 	"time"
 
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestHubBounded(t *testing.T) {
@@ -64,6 +67,57 @@ type stubPublisher struct {
 
 func (p stubPublisher) Publish(_ context.Context, _ d.OutboxEvent) error {
 	return p.err
+}
+
+func TestDispatchMetricsCountOnlyAcknowledgedDelivery(t *testing.T) {
+	reader := metric.NewManualReader()
+	provider := metric.NewMeterProvider(metric.WithReader(reader))
+	defer provider.Shutdown(context.Background())
+	defer otel.SetMeterProvider(otel.GetMeterProvider())
+	otel.SetMeterProvider(provider)
+
+	store := &stubOutboxStore{batch: []d.OutboxEvent{{Attempts: 1}}, lagSeconds: 3}
+	dispatcher := Dispatcher{Store: store, Publisher: stubPublisher{err: errors.New("publish failed")}}
+	if _, err := dispatcher.Dispatch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	dispatcher.Publisher = stubPublisher{}
+	store.batch[0].Attempts++
+	store.settleErr = errors.New("stale claim")
+	if _, err := dispatcher.Dispatch(t.Context()); !errors.Is(err, store.settleErr) {
+		t.Fatalf("expected stale settlement, got %v", err)
+	}
+	store.batch[0].Attempts++
+	store.settleErr = nil
+	if _, err := dispatcher.Dispatch(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &data); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int64{}
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			switch value := m.Data.(type) {
+			case metricdata.Sum[int64]:
+				for _, point := range value.DataPoints {
+					counts[m.Name] += point.Value
+				}
+			case metricdata.Histogram[float64]:
+				for _, point := range value.DataPoints {
+					counts[m.Name] += int64(point.Count)
+				}
+			}
+		}
+	}
+	for name, want := range map[string]int64{
+		"failed": 2, "retries": 2, "delivered": 1, "delivery.duration": 3, "delivery.lag": 1,
+	} {
+		if got := counts["agentscope.outbox."+name]; got != want {
+			t.Errorf("%s: got %d, want %d", name, got, want)
+		}
+	}
 }
 
 func TestDispatcherHealthProgressAndRetries(t *testing.T) {

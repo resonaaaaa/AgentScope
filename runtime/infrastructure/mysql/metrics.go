@@ -24,6 +24,12 @@ func (s *Store) ObserveBacklog() (metric.Registration, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Export the source clock as the value. A Collector can keep serving the
+	// previous sample with a new Prometheus scrape timestamp after OTLP stops.
+	sampled, err := m.Int64ObservableGauge("agentscope.backlog.sampled_unix_seconds")
+	if err != nil {
+		return nil, err
+	}
 	return m.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
@@ -38,6 +44,7 @@ func (s *Store) ObserveBacklog() (metric.Registration, error) {
 		o.ObserveInt64(tasks, n)
 		o.ObserveInt64(pending, p)
 		o.ObserveFloat64(age, max(seconds, 0))
+		o.ObserveInt64(sampled, time.Now().Unix())
 		return nil
-	}, tasks, pending, age)
+	}, tasks, pending, age, sampled)
 }

@@ -1,5 +1,10 @@
 .git
 .env
+**/.env*
+.env.*
+.agents
+.codex
+console/test-results
 deploy/compose/.env
 console/node_modules
 console/dist

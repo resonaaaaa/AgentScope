@@ -192,11 +192,15 @@ func TestClientResponseLimitAndCancellation(t *testing.T) {
 			}
 		})
 	}
-	client, _ := newTLSClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(100 * time.Millisecond)
+	client, _ := newTLSClient(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"late"},"finish_reason":"stop"}]}`)
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_, err := client.createChatCompletion(ctx, testChatRequest())
 	if !errors.Is(err, context.DeadlineExceeded) {

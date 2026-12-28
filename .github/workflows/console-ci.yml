@@ -90,5 +90,5 @@ jobs:
           go-version-file: go.mod
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
-        env:
+        env: 
           CONSOLE_E2E_DSN: console_ci:isolated_local_only@tcp(127.0.0.1:${{ job.services.mysql.ports[3306] }})/console_test

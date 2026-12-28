@@ -57,7 +57,7 @@ func TestStreamInterruption(t *testing.T) {
 			must(t, err)
 			timeout := 4 * time.Second
 			if tc.name == "timeout" {
-				timeout = 150 * time.Millisecond
+				timeout = 500 * time.Millisecond
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), timeout)
 			defer cancel()

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { TestRuntime } from './runtime'
-const root = 'http://127.0.0.1:8080/v1/tasks'
-const dev = 'http://127.0.0.1:5173'
+import { dev, runtime } from './ports'
+const root = runtime + '/v1/tasks'
 test('Owner task lifecycle, recovery and worker takeover', async ({ page, request, context }) => {
   test.setTimeout(300000)
   const rt = new TestRuntime()

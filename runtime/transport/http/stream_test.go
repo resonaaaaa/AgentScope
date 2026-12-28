@@ -12,6 +12,9 @@ import (
 	"github.com/resonaaaaa/AgentScope/runtime/application"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 	"github.com/resonaaaaa/AgentScope/runtime/ports"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestHealth(t *testing.T) {
@@ -73,6 +76,11 @@ func (w *slowWriter) Write(b []byte) (int, error) {
 }
 
 func TestBoundedStream(t *testing.T) {
+	reader := metric.NewManualReader()
+	provider := metric.NewMeterProvider(metric.WithReader(reader))
+	defer provider.Shutdown(context.Background())
+	defer otel.SetMeterProvider(otel.GetMeterProvider())
+	otel.SetMeterProvider(provider)
 	store := new(streamStore)
 	h := New(application.New(store), map[string]string{"t": "owner"})
 	req := httptest.NewRequest("GET", "/v1/tasks/id/events/stream", nil)
@@ -81,5 +89,23 @@ func TestBoundedStream(t *testing.T) {
 	h.ServeHTTP(w, req)
 	if w.writes != 2 || store.reads != 1 || !w.deadline.IsZero() {
 		t.Fatal(w.writes, store.reads)
+	}
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &data); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int64{}
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if sum, ok := m.Data.(metricdata.Sum[int64]); ok {
+				for _, point := range sum.DataPoints {
+					counts[m.Name] += point.Value
+				}
+			}
+		}
+	}
+	if counts["agentscope.sse.slow_consumers"] != 1 || counts["agentscope.sse.active"] != 0 ||
+		counts["agentscope.sse.events"] != 0 || counts["agentscope.sse.backfilled"] != 0 {
+		t.Fatalf("unexpected counts after write failure: %v", counts)
 	}
 }

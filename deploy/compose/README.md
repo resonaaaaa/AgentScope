@@ -63,6 +63,30 @@ docker compose ps
 .\smoke\smoke.ps1 -WithObservability -FullDemo
 ```
 
+### 离线演练和浏览器复验
+
+PowerShell 5.1 和 7 均可运行初始化脚本。可通过 `-EnvFile`、`-ConsolePort` 和 `-GrafanaPort` 分配独立凭证和回环端口。自定义环境文件请放在仓库外。Compose 和冒烟脚本要传入相同的文件和项目名。
+
+以下命令在 `deploy/compose` 下运行。测试覆盖层清空两台 Worker 的模型凭证，并显式开启确定性模型。该组合验证租约丢失、另一台 Worker 加载原 Checkpoint、Effect 命中、最终录制与三条 Trace。它不验证外部模型服务或计费。
+
+```powershell
+$file = Join-Path $env:TEMP 'agentscope-rehearsal.env'
+.\smoke\init-env.ps1 -EnvFile $file -ConsolePort 18088 -GrafanaPort 13000
+docker compose --env-file $file -p rehearsal -f compose.yaml -f compose.full-demo.yaml -f compose.test-demo.yaml --profile observability up -d --build --wait
+.\smoke\smoke.ps1 -EnvFile $file -ProjectName rehearsal -WithObservability -FullDemo
+```
+
+`-FullDemo` 会创建 Research 任务并强制退出持租 Worker。脚本核对 Console 端口和容器归属，验证后重新启动 Worker。只在隔离演示环境执行。若未叠加测试覆盖层且已配置 Provider 密钥，调用会产生真实模型请求。
+
+使用已安装前端依赖与 Playwright 浏览器的环境，可继续对生产代理运行浏览器测试。该测试独立登录 Grafana，按 API 和记录规则各自的采样时刻重新计算吞吐量，并打开 Task 和 Attempt 的外部链接。使用本机 Edge 时可设置 `CONSOLE_BROWSER_CHANNEL=msedge`。
+
+```powershell
+$env:CONSOLE_COMPOSE_ENV = $file
+Push-Location ../../console
+try { pnpm exec playwright test --config playwright.compose.config.ts } finally { Pop-Location }
+docker compose --env-file $file -p rehearsal -f compose.yaml -f compose.full-demo.yaml -f compose.test-demo.yaml --profile observability down
+```
+
 ## 5. 停止、重启与清理
 
 默认停止并保留 MySQL / Prometheus / Tempo / Grafana 数据卷（用于验证保留数据重启）：

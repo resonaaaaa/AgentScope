@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test'
-const host = 'http://127.0.0.1'
+import { dev, devPort, origin, previewPort, runtime } from './tests/e2e/ports'
 export default defineConfig({
   preserveOutput: 'never',
   testDir: './tests/e2e',
@@ -10,25 +10,26 @@ export default defineConfig({
   reporter: './tests/e2e/reporter.ts',
   use: {
     actionTimeout: 12000,
-    baseURL: host + ':5173',
+    baseURL: dev,
     channel: process.env.CONSOLE_BROWSER_CHANNEL,
     trace: 'off',
     screenshot: 'off',
     video: 'off',
   },
-  webServer: [5173, 4173].map((port) => ({
+  webServer: [devPort, previewPort].map((port) => ({
     command:
       'node node_modules/vite/bin/vite.js ' +
-      (port === 4173 ? 'preview ' : '') +
+      (port === previewPort ? 'preview ' : '') +
       '--port ' +
       port +
       ' --strictPort',
-    url: host + ':' + port,
+    url: origin(port),
     timeout: 60000,
     reuseExistingServer: false,
     stderr: 'ignore' as const,
     env: {
-      CONSOLE_PROXY_TARGET: host + ':8080',
+      CONSOLE_PROXY_TARGET: runtime,
+      VITE_TRACE_VIEWER_URL_TEMPLATE: 'https://trace.invalid/view/{trace_id}',
       CONSOLE_E2E_DSN: '',
       AGENTSCOPE_RUNTIME_TOKENS: '',
     },

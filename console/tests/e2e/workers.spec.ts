@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { TestRuntime } from './runtime'
 
-const adminRoot = 'http://127.0.0.1:8080/v1/admin'
-const tasksRoot = 'http://127.0.0.1:8080/v1/tasks'
+import { runtime } from './ports'
+const adminRoot = runtime + '/v1/admin'
+const tasksRoot = runtime + '/v1/tasks'
 
 test('Worker management auth isolation, overview, detail, heartbeats and drain', async ({
   page,

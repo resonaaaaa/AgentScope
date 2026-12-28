@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test'
 import { TestRuntime } from './runtime'
 
-const tasksRoot = 'http://127.0.0.1:8080/v1/tasks'
+import { runtime } from './ports'
+const tasksRoot = runtime + '/v1/tasks'
 
 test('Execution Explorer end-to-end: recording projection, checkpoint resume and auth isolation', async ({
   page,
