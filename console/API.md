@@ -66,11 +66,11 @@
 
 受保护端点统一绑定会话。401 结束会话，403 和 404 只影响当前资源。任务事件校验 event_id、task_id、sequence、event_type、created_at 和 payload，帧头与正文必须一致。仅连续提交后推进位置，丢弃半帧。事件触发合并刷新，TaskSucceeded、TaskFailed、TaskCancelled 强制复查，不根据 Attempt 结束判定任务终态。
 
-[联调覆盖](tests/e2e/tasks.spec.ts) 与 [验收结果](../docs/acceptance/M5.2验收报告.md) 记录现有契约范围。浏览器不调用 Worker 私有路由。
+[联调覆盖](tests/e2e/tasks.spec.ts) 记录现有契约验证范围。浏览器不调用 Worker 私有路由。
 
 ## M5.1 基础契约（历史）
 
-M5.1 后端契约变更为零。本次核对的 Runtime 基线为 `5adb4ad`，连接客户端为 `1323319`。联调用例见 [Playwright](tests/e2e/console.spec.ts)，结果见[验收报告](../docs/acceptance/M5.1验收报告.md)。
+M5.1 后端契约变更为零。本次核对的 Runtime 基线为 `5adb4ad`，连接客户端为 `1323319`。联调用例见 [Playwright](tests/e2e/console.spec.ts)。
 
 ### 验证 Owner
 

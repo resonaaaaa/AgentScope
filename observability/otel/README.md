@@ -71,4 +71,4 @@ prop.Inject(callCtx, propagation.HeaderCarrier(outgoing.Header))
 
 查询真实服务延迟时过滤 `agentscope.mode=replay`。关闭 Span 采样不影响指标。工具业务错误、主动关闭和取消保留 Unset，超时、执行异常、协议错误和录制失败标记 Error。关闭流时的清理错误独立标记，调用结果仍按原有 Close 和 Result 契约读取。
 
-只有 Span 属性包含当前 RunID 和 CallID。模型名、工具名、调用键、声明 ID、原始错误、元数据和业务载荷均不作为观测字段。需要查看原始执行证据时，使用有权限的 Recording 读取路径。完整语义见 [M3.5 接入设计](../../docs/design/M3.5-OpenTelemetry接入设计.md)。
+只有 Span 属性包含当前 RunID 和 CallID。模型名、工具名、调用键、声明 ID、原始错误、元数据和业务载荷均不作为观测字段。需要查看原始执行证据时，使用有权限的 Recording 读取路径。平台级指标口径见 [指标字典](../../docs/reference/metrics-dictionary.md)，模块验证命令见 [测试说明](../../docs/testing.md)。
