@@ -4,7 +4,12 @@ groups:
     rules:
       # Safe terminal throughput: missing failure or cancellation series never collapses the sum.
       - record: agentscope:tasks_terminal_throughput:rate1m
-        expr: sum(rate({__name__=~"agentscope_tasks_(completed|failed|cancelled)_total"}[1m]))
+        expr: >
+          sum(
+            label_replace(rate(agentscope_tasks_completed_total[1m]), "outcome", "completed", "", "")
+            or label_replace(rate(agentscope_tasks_failed_total[1m]), "outcome", "failed", "", "")
+            or label_replace(rate(agentscope_tasks_cancelled_total[1m]), "outcome", "cancelled", "", "")
+          )
 
       # Safe 15m success rate: completed / (completed + failed), cancellation excluded.
       # All succeeded -> 1.0, all failed -> 0.0, cancel-only or zero denominator -> NaN / empty.

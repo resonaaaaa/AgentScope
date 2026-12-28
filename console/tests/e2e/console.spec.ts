@@ -2,8 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { TestRuntime } from './runtime'
-const dev = 'http://127.0.0.1:5173'
-const preview = 'http://127.0.0.1:4173'
+import { dev, preview } from './ports'
 const status = (page: Page, text: string) =>
   expect(page.getByRole('status').filter({ hasText: text })).toBeVisible()
 const testButton = (page: Page) => page.getByRole('button', { name: 'Test connection' })

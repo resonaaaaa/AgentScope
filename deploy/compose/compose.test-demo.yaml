@@ -1,0 +1,11 @@
+# Offline takeover rehearsal. Overlay after compose.full-demo.yaml.
+x-rehearsal: &rehearsal
+  command: ["-runtime", "http://runtime:8080", "-concurrency", "2", "-shutdown-grace", "30s", "-allow-deterministic-research"]
+  environment:
+    DEEPSEEK_API_KEY: ""
+    DEEPSEEK_BASE_URL: ""
+    RESEARCH_MODEL: deterministic-rehearsal
+
+services:
+  worker-a: *rehearsal
+  worker-b: *rehearsal

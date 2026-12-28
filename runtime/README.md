@@ -205,6 +205,10 @@ Invoke-RestMethod -Uri "$url/$id/events?after=0&limit=20" -Headers $headers
 | `GET /v1/admin/observability/snapshot` | `observability:read` | 短只读快照返回同一数据库时间下的 Worker 槽位利用率与 Outbox 分组积压（`pending`/`claimed`/`failed` 与 `undelivered_total`） |
 | `GET /v1/admin/observability/metrics?group=...&window=...` | `observability:read` | 固定规则查询 `group`（`tasks`/`attempts`/`workers`/`outbox`/`sse`）与 `window`（`15m`/`1h`/`6h`/`24h`），禁止任意 PromQL，缺失点保留 `null` |
 
+观测健康检查要求 Prometheus 能读取名为 `agentscope-otel-collector` 的抓取目标。Runtime 每次成功采集数据库积压时，用 `agentscope.backlog.sampled_unix_seconds` 上报来源采样时刻。Collector 需保留 `deployment_environment_name` 和 `service_instance_id` 标签。检查按当前部署和 Runtime 实例读取这一时间值，避免把 Collector 重复暴露的旧值当作新数据。采样时间与当前时间偏差超过 45 秒时返回 `metrics_stale`。部署时应同步主机时钟。
+
+Prometheus 查询失败、抓取目标缺失、目标不可达和业务样本缺失分别返回 `metrics_query_failed`、`collector_no_samples`、`collector_unreachable` 和 `metrics_no_samples`，组件状态为 `degraded`。启动后首次采样前短暂缺样是正常现象。观测降级不会改变业务就绪探针。
+
 完整 Docker Compose 演示环境（MySQL 8.0 双库、迁移作业、Runtime、双 Worker、Console 代理与 OTel Collector / Prometheus / Tempo / Grafana）见 [deploy/compose/README.md](../deploy/compose/README.md)。
 
 ---

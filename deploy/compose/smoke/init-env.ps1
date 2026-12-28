@@ -1,20 +1,26 @@
+param(
+  [string]$EnvFile = (Join-Path $PSScriptRoot "..\.env"),
+  [ValidateRange(1,65535)][int]$ConsolePort = 8088,
+  [ValidateRange(1,65535)][int]$GrafanaPort = 3000
+)
 $ErrorActionPreference = "Stop"
 
 function New-HexToken([int]$Bytes = 24) {
   $buf = New-Object byte[] $Bytes
-  [System.Security.Cryptography.RandomNumberGenerator]::Fill($buf)
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  try { $rng.GetBytes($buf) } finally { $rng.Dispose() }
   return -join ($buf | ForEach-Object { $_.ToString("x2") })
 }
 
-$target = Join-Path $PSScriptRoot "..\.env"
+$target = $EnvFile
 if (Test-Path $target) {
   Write-Error "deploy/compose/.env already exists. Remove it explicitly before regenerating."
 }
 
 $content = @"
 AGENTSCOPE_DEPLOYMENT_ENV=compose-demo
-CONSOLE_PORT=8088
-GRAFANA_PORT=3000
+CONSOLE_PORT=$ConsolePort
+GRAFANA_PORT=$GrafanaPort
 
 MYSQL_ROOT_PASSWORD=$(New-HexToken 16)
 MYSQL_MIGRATOR_PASSWORD=$(New-HexToken 16)
@@ -39,8 +45,8 @@ DEEPSEEK_API_KEY=
 DEEPSEEK_BASE_URL=
 RESEARCH_MODEL=deepseek-chat
 
-VITE_TRACE_VIEWER_URL_TEMPLATE=http://127.0.0.1:3000/explore?orgId=1&left=%7B%22datasource%22:%22agentscope-tempo%22,%22queries%22:%5B%7B%22query%22:%22{trace_id}%22,%22queryType%22:%22traceql%22%7D%5D%7D
+VITE_TRACE_VIEWER_URL_TEMPLATE=http://127.0.0.1:$GrafanaPort/explore?orgId=1&left=%7B%22datasource%22:%22agentscope-tempo%22,%22queries%22:%5B%7B%22query%22:%22{trace_id}%22,%22queryType%22:%22traceql%22%7D%5D%7D
 "@
 
-Set-Content -Path $target -Value $content -Encoding UTF8
-Write-Output "Generated deploy/compose/.env with fresh random MySQL passwords and non-overlapping API tokens (not logged)."
+$content | Out-File -LiteralPath $target -Encoding ascii -NoClobber
+Write-Output "Generated isolated demo credentials (not logged)."

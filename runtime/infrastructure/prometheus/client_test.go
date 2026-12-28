@@ -26,8 +26,14 @@ func TestPromQLRulesMatchSafeMissingSeriesSemantics(t *testing.T) {
 	// Verify the built-in expressions use missing-series-safe forms (no fragile sum+sum+sum).
 	taskRules := groupRules[d.MetricsGroupTasks]
 	throughputExpr := taskRules[0].expr("15m", "60s")
-	if !strings.Contains(throughputExpr, `{__name__=~"agentscope_tasks_(completed|failed|cancelled)_total"}`) {
-		t.Fatalf("throughput expression must use regex metric union to survive missing series: %s", throughputExpr)
+	for _, kind := range []string{"completed", "failed", "cancelled"} {
+		part := fmt.Sprintf(`label_replace(rate(agentscope_tasks_%s_total[60s]), "outcome", "%s", "", "")`, kind, kind)
+		if !strings.Contains(throughputExpr, part) {
+			t.Fatalf("missing distinct outcome %s: %s", kind, throughputExpr)
+		}
+	}
+	if strings.Count(throughputExpr, "or label_replace") != 2 {
+		t.Fatalf("missing-series-safe union required: %s", throughputExpr)
 	}
 	successExpr := taskRules[2].expr("15m", "60s")
 	if !strings.Contains(successExpr, "or (0 *") {
@@ -60,7 +66,7 @@ func TestSuccessRateScenariosAndStaleDetection(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 
 				// Evaluate the exact success_rate formula against scenario counters.
-				if strings.Contains(q, "agentscope_tasks_completed_total") && strings.Contains(q, "agentscope_tasks_failed_total") {
+				if strings.Contains(q, "increase(agentscope_tasks_completed_total") && strings.Contains(q, "agentscope_tasks_failed_total") {
 					var result []any
 					if sc.completed != nil || sc.failed != nil {
 						cVal := 0.0
@@ -84,8 +90,7 @@ func TestSuccessRateScenariosAndStaleDetection(t *testing.T) {
 					})
 					return
 				}
-				// Evaluate terminal throughput regex union.
-				if strings.Contains(q, "completed|failed|cancelled") {
+				if strings.Count(q, "label_replace(rate(agentscope_tasks_") == 3 {
 					total := 0.0
 					hasAny := false
 					for _, ptr := range []*float64{sc.completed, sc.failed, sc.cancelled} {
@@ -153,6 +158,15 @@ func TestCheckMetricsHealthDetectsCollectorDownAndStaleSamples(t *testing.T) {
 			q := r.URL.Query().Get("query")
 			w.Header().Set("Content-Type", "application/json")
 			m := mode.Load()
+			collector := strings.Contains(q, "up{job=")
+			if (collector && m == 3) || (!collector && m == 4) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if (collector && m == 5) || (!collector && m == 6) {
+				fmt.Fprint(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+				return
+			}
 			if strings.Contains(q, `up{job=`) {
 				val := "1"
 				if m == 1 {
@@ -164,7 +178,8 @@ func TestCheckMetricsHealthDetectsCollectorDownAndStaleSamples(t *testing.T) {
 				})
 				return
 			}
-			if strings.Contains(q, "timestamp(agentscope_tasks_pending)") {
+			if strings.Contains(q, "agentscope_backlog_sampled_unix_seconds{") &&
+				strings.Contains(q, `deployment_environment_name="test"`) && strings.Contains(q, "service_instance_id=") {
 				ts := now.Add(-5 * time.Second).Unix()
 				if m == 2 {
 					ts = now.Add(-120 * time.Second).Unix()
@@ -196,6 +211,16 @@ func TestCheckMetricsHealthDetectsCollectorDownAndStaleSamples(t *testing.T) {
 	mode.Store(2)
 	if h := c.CheckMetricsHealth(t.Context()); h.Status != "degraded" || h.ReasonCode != "metrics_stale" {
 		t.Fatalf("expected degraded metrics_stale, got %+v", h)
+	}
+	for i, reason := range []string{"metrics_query_failed", "metrics_query_failed", "collector_no_samples", "metrics_no_samples"} {
+		mode.Store(int32(i + 3))
+		if h := c.CheckMetricsHealth(t.Context()); h.Status != "degraded" || h.ReasonCode != reason {
+			t.Fatalf("case %d: expected %s, got %+v", i+3, reason, h)
+		}
+	}
+	mode.Store(0)
+	if h := c.CheckMetricsHealth(t.Context()); h.Status != "healthy" {
+		t.Fatalf("expected recovery, got %+v", h)
 	}
 }
 

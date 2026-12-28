@@ -7,7 +7,8 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { get } from 'node:http'
 import { createServer } from 'node:net'
-const port = 8080
+import { test } from '@playwright/test'
+import { runtime, runtimePort as port } from './ports'
 // Each readiness probe uses a fresh local socket, including after a forced restart.
 function ready() {
   return new Promise<boolean>((resolve) => {
@@ -48,6 +49,8 @@ export class TestRuntime {
   ] as const
   readonly token = randomBytes(32).toString('hex')
   readonly operatorRead = randomBytes(32).toString('hex')
+  readonly observer = randomBytes(32).toString('hex')
+  readonly workersOnly = randomBytes(32).toString('hex')
   readonly operatorDrain = randomBytes(32).toString('hex')
   // Report only the stage, never child process output or connection parameters.
   stage = 'configuration'
@@ -83,6 +86,8 @@ export class TestRuntime {
         Object.fromEntries(this.workers.map((token, i) => [token, this.workerIDs[i]])),
       ),
       AGENTSCOPE_OPERATOR_TOKENS: JSON.stringify({
+        [this.observer]: { operator_id: 'obs-only', permissions: ['observability:read'] },
+        [this.workersOnly]: { operator_id: 'workers-only', permissions: ['workers:read'] },
         [this.operatorRead]: {
           operator_id: 'e2e-viewer',
           permissions: ['workers:read', 'observability:read'],
@@ -94,8 +99,8 @@ export class TestRuntime {
       }),
     }
     this.stage = 'migration'
-    execFileSync(this.bin, ['-migrate'], { ...common, env: this.env })
-    execFileSync(this.workerBin, ['-migrate'], { ...common, env: this.workerEnv(0) })
+    execFileSync(this.bin, ['-migrate'], { ...common, cwd: this.dir, env: this.env })
+    execFileSync(this.workerBin, ['-migrate'], { ...common, cwd: this.dir, env: this.workerEnv(0) })
     await this.start()
   }
   async start() {
@@ -103,8 +108,17 @@ export class TestRuntime {
     await freePort()
     this.child = spawn(this.bin, ['-listen', '127.0.0.1:' + port], {
       windowsHide: true,
-      stdio: 'ignore',
+      cwd: this.dir,
+      stdio: ['ignore', 'ignore', 'pipe'],
       env: this.env,
+    })
+    // Only report allow-listed causes. Runtime logs can contain credentials and identifiers.
+    let cause = 'unknown'
+    this.child.stderr?.on('data', (data: Buffer) => {
+      const message = data.toString()
+      if (/listen tcp|bind:/.test(message)) cause = 'listen'
+      if (/database unavailable/.test(message)) cause = 'database'
+      if (/invalid|requires a JSON/.test(message)) cause = 'configuration'
     })
     const deadline = Date.now() + 25000
     while (Date.now() < deadline && this.child.exitCode === null) {
@@ -116,6 +130,8 @@ export class TestRuntime {
     }
     this.stage =
       this.child.exitCode === null ? 'readiness timeout' : 'runtime exited before readiness'
+    this.stage += ' cause=' + cause + ' exit=' + this.child.exitCode
+    test.info().annotations.push({ type: 'phase', description: this.stage })
     throw Error('Runtime readiness failed')
   }
   async stop() {
@@ -141,11 +157,12 @@ export class TestRuntime {
     }
   }
   launch(index: number) {
-    this.worker = spawn(
-      this.workerBin,
-      ['-runtime', 'http://127.0.0.1:8080', '-concurrency', '2'],
-      { env: this.workerEnv(index), windowsHide: true, stdio: 'ignore' },
-    )
+    this.worker = spawn(this.workerBin, ['-runtime', runtime, '-concurrency', '2'], {
+      cwd: this.dir,
+      env: this.workerEnv(index),
+      windowsHide: true,
+      stdio: 'ignore',
+    })
   }
   async killWorker() {
     const p = this.worker

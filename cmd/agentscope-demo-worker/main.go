@@ -261,17 +261,21 @@ func (a researchAgent) Execute(ctx context.Context, input json.RawMessage, e *wo
 	}
 
 	effectKey := "research:docs:" + topic
-	if st.Notes == "" {
-		if cached, ok, err := e.Effects().Lookup(ctx, effectKey); err != nil {
-			return nil, err
-		} else if ok && len(cached) > 0 {
-			var found struct {
-				Note string `json:"note"`
-			}
-			if json.Unmarshal(cached, &found) == nil && found.Note != "" {
-				st = savedState{Question: question, Topic: topic, Notes: found.Note}
-			}
+	// A saved checkpoint must agree with the durable lookup. On takeover
+	// verify the journal before synthesizing, without repeating the tool.
+	if cached, ok, err := e.Effects().Lookup(ctx, effectKey); err != nil {
+		return nil, err
+	} else if ok {
+		var found struct {
+			Note string `json:"note"`
 		}
+		if json.Unmarshal(cached, &found) != nil || found.Note == "" ||
+			(st.Notes != "" && (st.Notes != found.Note || st.Topic != topic || st.Question != question)) {
+			return nil, errors.New("research checkpoint and effect disagree")
+		}
+		st = savedState{Question: question, Topic: topic, Notes: found.Note}
+	} else if st.Notes != "" {
+		return nil, errors.New("research checkpoint has no matching effect")
 	}
 
 	if st.Notes == "" {
@@ -307,17 +311,18 @@ func (a researchAgent) Execute(ctx context.Context, input json.RawMessage, e *wo
 			if err != nil {
 				return nil, err
 			}
-			if err := e.Effects().Record(ctx, effectKey, tRes.Result.Output); err != nil {
-				return nil, err
-			}
 			var parsed struct {
 				Note string `json:"note"`
 			}
-			_ = json.Unmarshal(tRes.Result.Output, &parsed)
+			if tRes.Result.Error != nil || json.Unmarshal(tRes.Result.Output, &parsed) != nil || parsed.Note == "" {
+				return nil, errors.New("research lookup returned no usable result")
+			}
+			if err := e.Effects().Record(ctx, effectKey, tRes.Result.Output); err != nil {
+				return nil, err
+			}
 			notes = parsed.Note
-		}
-		if notes == "" {
-			notes = resp.Message.Content
+		} else {
+			return nil, errors.New("research model omitted the required tool call")
 		}
 		st = savedState{Question: question, Topic: topic, Notes: notes}
 		rawState, _ := json.Marshal(st)

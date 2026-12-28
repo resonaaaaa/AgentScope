@@ -3,6 +3,16 @@ name: Go tests
 on: [push, pull_request]
 
 jobs:
+  prometheus-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check recording rules and expected samples
+        working-directory: deploy/compose/prometheus/rules
+        run: |
+          docker run --rm --network none -v "$PWD:/rules:ro" -w /rules \
+            --entrypoint /bin/promtool prom/prometheus:v2.55.1 test rules agentscope.rules.test.yml
+
   unit:
     runs-on: ubuntu-latest
     steps:

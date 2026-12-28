@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/resonaaaaa/AgentScope/internal/telemetry"
 	d "github.com/resonaaaaa/AgentScope/runtime/domain"
 )
 
@@ -43,10 +44,12 @@ var groupRules = map[string][]queryRule{
 			name: "tasks.throughput",
 			unit: "tasks/s",
 			expr: func(_, rw string) string {
-				return fmt.Sprintf(
-					`sum(rate({__name__=~"agentscope_tasks_(completed|failed|cancelled)_total"}[%s]))`,
-					rw,
-				)
+				// rate drops __name__. Keep the outcomes distinct until the final sum.
+				return fmt.Sprintf(`sum(
+label_replace(rate(agentscope_tasks_completed_total[%[1]s]), "outcome", "completed", "", "")
+or label_replace(rate(agentscope_tasks_failed_total[%[1]s]), "outcome", "failed", "", "")
+or label_replace(rate(agentscope_tasks_cancelled_total[%[1]s]), "outcome", "cancelled", "", "")
+)`, rw)
 			},
 		},
 		{
@@ -295,19 +298,31 @@ func (c *Client) CheckMetricsHealth(ctx context.Context) d.ComponentHealth {
 		return d.ComponentHealth{Status: "degraded", CheckedAt: checked, ReasonCode: "metrics_unready"}
 	}
 
-	// Verify collector scrape target is up.
+	degraded := func(reason string) d.ComponentHealth {
+		return d.ComponentHealth{Status: "degraded", CheckedAt: checked, ReasonCode: reason}
+	}
 	upVal, hasUp, err := c.queryInstantScalar(rctx, fmt.Sprintf(`max(up{job="%s"})`, collectorScrapeJobName))
-	if err == nil && hasUp && upVal < 1 {
-		return d.ComponentHealth{Status: "degraded", CheckedAt: checked, ReasonCode: "collector_unreachable"}
+	if err != nil {
+		return degraded("metrics_query_failed")
+	}
+	if !hasUp {
+		return degraded("collector_no_samples")
+	}
+	if upVal != 1 {
+		return degraded("collector_unreachable")
 	}
 
-	// Verify business metrics freshness (when samples exist, latest timestamp must be within freshness threshold).
-	lastTS, hasTS, err := c.queryInstantScalar(rctx, `max(timestamp(agentscope_tasks_pending))`)
-	if err == nil && hasTS {
-		sampleTime := time.Unix(int64(math.Round(lastTS)), 0).UTC()
-		if checked.Sub(sampleTime) > defaultHealthStaleAge {
-			return d.ComponentHealth{Status: "degraded", CheckedAt: checked, ReasonCode: "metrics_stale"}
-		}
+	expr := fmt.Sprintf(`max(agentscope_backlog_sampled_unix_seconds{job=%q,deployment_environment_name=%q,service_instance_id=%q})`,
+		collectorScrapeJobName, c.deploymentEnv, telemetry.InstanceID())
+	lastTS, hasTS, err := c.queryInstantScalar(rctx, expr)
+	if err != nil {
+		return degraded("metrics_query_failed")
+	}
+	if !hasTS {
+		return degraded("metrics_no_samples")
+	}
+	if math.Abs(float64(checked.Unix())-lastTS) > defaultHealthStaleAge.Seconds() {
+		return degraded("metrics_stale")
 	}
 
 	return d.ComponentHealth{Status: "healthy", CheckedAt: checked}
@@ -345,11 +360,14 @@ func (c *Client) queryInstantScalar(ctx context.Context, expr string) (float64, 
 		return 0, false, errors.New("instant query too large")
 	}
 	var parsed promInstantResponse
-	if json.Unmarshal(raw, &parsed) != nil || parsed.Status != "success" {
+	if json.Unmarshal(raw, &parsed) != nil || parsed.Status != "success" || parsed.Data.ResultType != "vector" {
 		return 0, false, errors.New("invalid instant response")
 	}
-	if len(parsed.Data.Result) == 0 || len(parsed.Data.Result[0].Value) != 2 {
+	if len(parsed.Data.Result) == 0 {
 		return 0, false, nil
+	}
+	if len(parsed.Data.Result) != 1 || len(parsed.Data.Result[0].Value) != 2 {
+		return 0, false, errors.New("invalid instant vector")
 	}
 	valStr, ok := parsed.Data.Result[0].Value[1].(string)
 	if !ok {
