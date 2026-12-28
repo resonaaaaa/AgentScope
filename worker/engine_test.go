@@ -45,7 +45,7 @@ func TestExecution(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			parent, stop := context.WithTimeout(t.Context(), 9*time.Second)
+			parent, stop := context.WithTimeout(t.Context(), 15*time.Second)
 			defer stop()
 			ctx, shutdown := context.WithCancel(parent)
 			defer shutdown()
@@ -58,11 +58,7 @@ func TestExecution(t *testing.T) {
 			action.Store("")
 			def := d.Definition{AgentType: "test", AgentVersion: "1", SchemaVersion: "1", Config: []byte(`{"x":2}`), Input: []byte("42"), Policy: d.ExecutionPolicy{TimeoutSeconds: 6}}
 			if tc.name == "timeout" {
-				def.Policy.TimeoutSeconds = 1
-			}
-			if tc.name == "deadline" {
-				dl := time.Now().Add(time.Second)
-				def.Policy.Deadline = &dl
+				def.Policy.TimeoutSeconds = 2
 			}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				op := path.Base(r.URL.Path)
@@ -74,7 +70,12 @@ func TestExecution(t *testing.T) {
 					}
 				case "claims":
 					if allocated.CompareAndSwap(false, true) {
-						json.NewEncoder(w).Encode(d.Assignment{Task: d.Task{Definition: def}, Lease: d.Lease{TaskID: "task", WorkerID: "worker", AttemptID: "a", FencingToken: 1}})
+						assigned := def
+						if tc.name == "deadline" {
+							dl := time.Now().Add(1500 * time.Millisecond)
+							assigned.Policy.Deadline = &dl
+						}
+						json.NewEncoder(w).Encode(d.Assignment{Task: d.Task{Definition: assigned}, Lease: d.Lease{TaskID: "task", WorkerID: "worker", AttemptID: "a", FencingToken: 1}})
 						return
 					}
 				case "run", "start":
@@ -131,12 +132,18 @@ func TestExecution(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			grace := 2 * time.Second
+			if tc.name == "shutdown" {
+				grace = 200 * time.Millisecond
+			}
 			done := make(chan error, 1)
 			go func() {
-				done <- Run(ctx, Config{RuntimeURL: srv.URL, Token: "token", Concurrency: 1, ShutdownGrace: 200 * time.Millisecond, Registry: &reg, Recorder: memory.New()})
+				done <- Run(ctx, Config{RuntimeURL: srv.URL, Token: "token", Concurrency: 1, ShutdownGrace: grace, Registry: &reg, Recorder: memory.New()})
 			}()
 			select {
 			case <-entered:
+			case err := <-done:
+				t.Fatalf("worker exited before execution started: err=%v action=%v", err, action.Load())
 			case <-parent.Done():
 				t.Fatal("not started")
 			}

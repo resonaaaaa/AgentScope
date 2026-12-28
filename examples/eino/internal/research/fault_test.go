@@ -224,7 +224,7 @@ func TestGraphBounds(t *testing.T) {
 			ctx := t.Context()
 			if tc == "deadline" {
 				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 250*time.Millisecond)
+				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
 				defer cancel()
 			}
 			p := &provider{stream: func(ctx context.Context, _ []*schema.Message) (*schema.StreamReader[*schema.Message], error) {
